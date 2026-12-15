@@ -1,0 +1,76 @@
+# fillbias
+
+**Question:** how much does a naive fill model flatter a market-making backtest?
+
+fillbias records Binance spot L2 data (diff depth + individual trades) verbatim,
+rebuilds the order book deterministically, and replays a simple *probe* quoting
+strategy under three fill models: an optimistic **touch** model, a **queue-aware**
+model (with an explicit band for how cancels are allocated), and a pessimistic
+**trade-through** model. The gap between them is the answer.
+
+> Status (15 Dec 2026): recorder, book sync and capture checks are done. Replay, fill
+> models and analysis are in progress. Results will appear below with 95% block-bootstrap
+> confidence intervals.
+
+## Results
+
+_To come: table of fills/hour, spread captured, markouts (100 ms, 1 s, 5 s, 30 s),
+adverse selection and net PnL per fill model, with block-bootstrap 95% CIs._
+
+## Layout
+
+| Path | What |
+|---|---|
+| `crates/fillbias-core` | Pure library: exact fixed-point prices, Binance message parsing, L2 book, the documented book-sync procedure as a state machine, capture format |
+| `crates/recorder` | Tokio binary: records streams verbatim to hourly zstd files; `capcheck` integrity report |
+| `analysis/` | Python (Polars): metrics, bootstrap CIs, charts |
+
+## Recording
+
+```sh
+caffeinate -dimsu cargo run --release -p recorder -- record --symbols BTCUSDT --data-dir ~/fillbias-data
+cargo run --release -p recorder -- capcheck ~/fillbias-data
+```
+
+Each capture line is `recv_ns  mono_ns  seq  conn  kind  payload`. The payload is the
+WebSocket frame (`W`) or REST snapshot (`S`) exactly as Binance sent it, or a
+recorder meta event (`M`): connects, disconnects, gaps, resyncs, clock probes.
+The recorder keeps a local book only to check the stream is intact. Replay re-derives
+everything from the raw bytes.
+
+The book-sync rules follow Binance's *How to manage a local order book correctly*,
+read on 2026-12-15. The rules are quoted in
+[`crates/fillbias-core/src/sync.rs`](crates/fillbias-core/src/sync.rs) together with the
+two interpretations we made.
+
+### Recorder checks (run 2026-12-15)
+
+| Check | Result |
+|---|---|
+| Connection survives the 60 s pong deadline (Binance pings every 20 s) | 95 s+ on one connection, no disconnect |
+| Clean Ctrl-C | file decodes fully; last records `disconnect` → `shutdown{clean:true}` |
+| `kill -9` | file readable up to 0.99 s before the kill; no `seq` breaks |
+| Injected dropped depth frame | `gap` → reconnect after 0.5 s → `sync_ok`; replayed sync finds the same gap; 2.6 s unsynced |
+| Snapshot vs first buffered event (step 4) on live data | satisfied; unit- and property-tested for the failure case |
+
+## Limits
+
+This is a measurement exercise, not a trading system. Specifically:
+
+- **L2, not L3.** Binance's public feed gives aggregated size per price level. It does
+  not give individual orders (buyer and seller order IDs were removed from the trade
+  stream in 2024). Our queue position is *inferred*, and how cancels are attributed
+  ahead of or behind us is an assumption. We report it as a band, not a point.
+- **Depth updates are batched** (100 ms). Several changes at a level arrive as one net
+  change, and trades and depth come on separate streams with different delays. Whether a
+  size decrease was a trade or a cancel is therefore partly a modelling choice.
+- **Simulated orders take no queue space and have no market impact.** Nobody reacts to
+  our quotes, and our size never sits in the book other participants see.
+- **Public-internet latency.** Data is received in Brussels over the public internet.
+  The local clock is NTP-synced. A clock probe against Binance's server time gives the
+  offset only to within ±RTT/2 (about ±120–160 ms), so the exchange-to-receive delay is
+  reported as a band. _Measured values: to come from the full capture._
+- **One venue, one symbol, roughly one day** of data. Conclusions may not transfer to
+  other regimes, venues or instruments.
+- **The strategy is a probe, not an edge.** It exists to expose fill-model bias. Its PnL
+  is not evidence of anything tradable.

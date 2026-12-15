@@ -8,8 +8,8 @@ strategy under three fill models: an optimistic **touch** model, a **queue-aware
 model (with an explicit band for how cancels are allocated), and a pessimistic
 **trade-through** model. The gap between them is the answer.
 
-> Status (15 Dec 2026): recorder, book sync and capture checks are done. Replay, fill
-> models and analysis are in progress. Results will appear below with 95% block-bootstrap
+> Status (15 Dec 2026): recorder, book sync, replay and fill models are done; analysis
+> is in progress. Results will appear below with 95% block-bootstrap
 > confidence intervals.
 
 ## Results
@@ -23,6 +23,7 @@ adverse selection and net PnL per fill model, with block-bootstrap 95% CIs._
 |---|---|
 | `crates/fillbias-core` | Pure library: exact fixed-point prices, Binance message parsing, L2 book, the documented book-sync procedure as a state machine, capture format |
 | `crates/recorder` | Tokio binary: records streams verbatim to hourly zstd files; `capcheck` integrity report |
+| `crates/replay` | Replays a capture through the probe strategy under every fill model in lockstep; writes Parquet |
 | `analysis/` | Python (Polars): metrics, bootstrap CIs, charts |
 
 ## Recording
@@ -30,6 +31,10 @@ adverse selection and net PnL per fill model, with block-bootstrap 95% CIs._
 ```sh
 caffeinate -dimsu cargo run --release -p recorder -- record --symbols BTCUSDT --data-dir ~/fillbias-data
 cargo run --release -p recorder -- capcheck ~/fillbias-data
+```
+
+```sh
+cargo run --release -p replay -- --data ~/fillbias-data --out results/ --latency-ms 0,10,50 --fee-bps 0
 ```
 
 Each capture line is `recv_ns  mono_ns  seq  conn  kind  payload`. The payload is the

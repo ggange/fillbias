@@ -387,6 +387,107 @@ mod tests {
         assert_eq!(run2(CancelAlloc::Behind), 10);
     }
 
+    /// The worked example in CONCEPTS.md §4: join the best bid at 100.00 with 0.1 BTC
+    /// behind 4.0 displayed, then:
+    /// 1. the level grows by 2.0;
+    /// 2. an aggressive sell of 1.0 at 100.00 (and the depth update that reflects it);
+    /// 3. the level shrinks by 2.0 with no trade (a cancel of 2.0);
+    /// 4. an aggressive sell of 2.5 at 100.00;
+    /// 5. an aggressive sell at 99.99.
+    ///
+    /// The model stores only `Q` (size ahead); `B` is implied as displayed − `Q`, because
+    /// our own simulated order is never part of the displayed size.
+    #[test]
+    fn concepts_worked_example() {
+        const P: i64 = 10_000_000_000; // 100.00 in 1e-8 units
+        const P_BELOW: i64 = 9_999_000_000; // 99.99
+        const BTC: i64 = 100_000_000;
+        let size = BTC / 10; // 0.1
+        let lvl = |old: i64, new: i64, traded: i64| LevelChange {
+            side: Side::Bid,
+            px: Px(P),
+            old: Qty(old),
+            new: Qty(new),
+            traded_since: Qty(traded),
+        };
+
+        // Per model: step at which the order is completely filled, and (Q, B) after step 3.
+        let mut first_fill = BTreeMap::new();
+        let mut after_cancel = BTreeMap::new();
+        for kind in ModelKind::ALL {
+            let mut m = kind.build();
+            let mut o = Order {
+                id: 1,
+                side: Side::Bid,
+                px: Px(P),
+                size: Qty(size),
+                remaining: Qty(size),
+                active_since: 0,
+            };
+            let mut displayed = 4 * BTC;
+            let mut filled_at = None;
+            let mut trade = |m: &mut Box<dyn FillModel>, o: &mut Order, px, qty, step| {
+                if o.remaining.is_zero() {
+                    return;
+                }
+                let q = m.on_trade(o, &hit_bid(px, qty)).0.min(o.remaining.0);
+                o.remaining = Qty(o.remaining.0 - q);
+                if o.remaining.is_zero() {
+                    filled_at = Some(step);
+                }
+            };
+            // Step 0: join behind 4.0.
+            m.on_join(&o, Qty(displayed));
+            if let Some(q) = m.queue_ahead(1) {
+                assert_eq!(q.0, 4 * BTC, "{}: step 0 Q", m.name());
+            }
+            // Step 1: level grows by 2.0 (B += 2, Q unchanged).
+            m.on_level_change(&o, &lvl(displayed, displayed + 2 * BTC, 0));
+            displayed += 2 * BTC;
+            if let Some(q) = m.queue_ahead(1) {
+                assert_eq!(
+                    (q.0, displayed - q.0),
+                    (4 * BTC, 2 * BTC),
+                    "{}: step 1",
+                    m.name()
+                );
+            }
+            // Step 2: aggressive sell 1.0 at 100.00, then the depth update showing it.
+            trade(&mut m, &mut o, P, BTC, 2);
+            m.on_level_change(&o, &lvl(displayed, displayed - BTC, BTC));
+            displayed -= BTC;
+            if let Some(q) = m.queue_ahead(1) {
+                assert_eq!(
+                    (q.0, displayed - q.0),
+                    (3 * BTC, 2 * BTC),
+                    "{}: step 2",
+                    m.name()
+                );
+            }
+            // Step 3: level shrinks by 2.0 with no trade: a cancel of 2.0.
+            m.on_level_change(&o, &lvl(displayed, displayed - 2 * BTC, 0));
+            displayed -= 2 * BTC;
+            if let Some(q) = m.queue_ahead(1) {
+                after_cancel.insert(m.name(), (q.0, displayed - q.0));
+            }
+            // Step 4: aggressive sell 2.5 at 100.00.
+            trade(&mut m, &mut o, P, 5 * BTC / 2, 4);
+            // Step 5: aggressive sell at 99.99 (size irrelevant: it is through our price).
+            trade(&mut m, &mut o, P_BELOW, BTC, 5);
+            first_fill.insert(m.name(), filled_at);
+        }
+
+        let tenth = BTC / 10;
+        assert_eq!(after_cancel["queue-prop"], (18 * tenth, 12 * tenth)); // Q=1.8, B=1.2
+        assert_eq!(after_cancel["queue-ahead"], (BTC, 2 * BTC)); // Q=1, B=2
+        assert_eq!(after_cancel["queue-behind"], (3 * BTC, 0)); // Q=3, B=0
+        assert_eq!(first_fill["touch"], Some(2));
+        assert_eq!(first_fill["queue-ahead"], Some(4));
+        assert_eq!(first_fill["queue-prop"], Some(4));
+        assert_eq!(first_fill["queue-behind"], Some(5), "2.5 < Q=3 at step 4");
+        assert_eq!(first_fill["through"], Some(5));
+    }
+
     #[test]
     fn names_roundtrip() {
         for m in ModelKind::ALL {

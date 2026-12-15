@@ -9,8 +9,9 @@
 //! - `mono_ns`: monotonic ns since recorder start (reveals wall-clock steps).
 //! - `seq`: per-run line counter assigned by the writer, so lost lines are detectable.
 //! - `conn`: WebSocket connection number within the run (0 for non-WS records).
-//! - `kind`: `W` WebSocket text frame (verbatim), `S` REST depth snapshot body
-//!   (verbatim), `M` meta JSON written by the recorder, `X` a payload that contained
+//! - `kind`: `W` WebSocket text frame (verbatim); `S` REST depth snapshot as
+//!   `<SYMBOL> <verbatim body>` (the body itself does not name the symbol), written at
+//!   the point the live sync consumed it; `M` meta JSON written by the recorder; `X` a payload that contained
 //!   a newline and was therefore stored JSON-string-escaped (never expected).
 //!
 //! Why text and not a binary format: `zstdcat file | head` shows you the data, Python
@@ -67,6 +68,11 @@ pub struct Record {
     pub conn: u32,
     pub kind: Kind,
     pub payload: String,
+}
+
+/// Split an `S` payload into `(symbol, verbatim REST body)`.
+pub fn split_snapshot_payload(payload: &str) -> Option<(&str, &str)> {
+    payload.split_once(' ')
 }
 
 #[derive(Debug, Error)]

@@ -2,3 +2,7 @@
 //!
 //! Nothing in here touches the network or an async runtime, so every piece can be
 //! unit-tested with hand-written inputs and replayed deterministically.
+
+pub mod binance;
+pub mod book;
+pub mod fixed;

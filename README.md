@@ -132,7 +132,18 @@ This is a measurement exercise, not a trading system. Specifically:
 - **Public-internet latency.** Data is received in Brussels over the public internet.
   The local clock is NTP-synced. A clock probe against Binance's server time gives the
   offset only to within ±RTT/2 (about ±120–160 ms), so the exchange-to-receive delay is
-  reported as a band. _Measured values: to come from the full capture._
+  reported as a band. Measured on the first 1.47 live hours (15 Dec, `capcheck`), with
+  receive time minus Binance's event time `E`:
+
+  | | p5 | p50 | p95 | p99 |
+  |---|--:|--:|--:|--:|
+  | depth updates (ms) | 123 | 126 | 1476 | 5519 |
+  | trades (ms) | 124 | 265 | 2396 | 6939 |
+  | clock-probe round trip (ms) | 234 | 240 | 671 | 889 |
+
+  The lowest-RTT probe gives a clock offset of 5 ± 116 ms, so the median depth delay is
+  about 130 ms, known only to ±116 ms. Trades arrive later than depth updates; we have not
+  established why. Full-capture values will replace these.
 - **Feed delay is not simulated.** Replay runs on the exchange's event time, so the probe
   reacts to a book update the moment Binance stamps it. Our measured receive delay
   (about 125 ms median for depth, larger for trades, plus the clock band above) is not

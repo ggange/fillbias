@@ -5,4 +5,6 @@
 
 pub mod binance;
 pub mod book;
+pub mod capture;
 pub mod fixed;
+pub mod time;

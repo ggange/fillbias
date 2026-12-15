@@ -61,6 +61,12 @@ impl Book {
         m.get(&px).copied().unwrap_or(Qty::ZERO)
     }
 
+    /// Quoted spread in bps of the mid: `10000 * (a - b) / ((a + b) / 2)`.
+    pub fn spread_bps(&self) -> Option<f64> {
+        let (b, a) = (self.best_bid()?.0.0, self.best_ask()?.0.0);
+        Some(spread_bps(a - b, a + b))
+    }
+
     /// True if best bid ≥ best ask. A correctly synced Binance book should never be
     /// crossed after applying a complete event.
     pub fn is_crossed(&self) -> bool {
@@ -86,6 +92,11 @@ impl Book {
     pub fn asks(&self) -> impl Iterator<Item = Level> + '_ {
         self.asks.iter().map(|(p, q)| (*p, *q))
     }
+}
+
+/// `10000 * spread / mid`, from the exact integers `spread = a - b` and `mid_x2 = a + b`.
+pub fn spread_bps(spread: i64, mid_x2: i64) -> f64 {
+    2e4 * spread as f64 / mid_x2 as f64
 }
 
 fn set_levels(side: &mut BTreeMap<Px, Qty>, levels: &[Level]) {
@@ -137,6 +148,15 @@ pub(crate) mod tests {
         assert_eq!(b.bids().map(|l| l.0).collect::<Vec<_>>()[2], px("99.98"));
         assert_eq!(b.update_id(), 10);
         assert!(!b.is_crossed());
+    }
+
+    #[test]
+    fn spread_in_bps_of_mid() {
+        // 100.00 / 100.01: spread 0.01 on a mid of 100.005.
+        let b = Book::from_snapshot(&snap(10));
+        let want = 1e4 * 0.01 / 100.005;
+        assert!((b.spread_bps().unwrap() - want).abs() < 1e-9);
+        assert_eq!(Book::default().spread_bps(), None);
     }
 
     #[test]

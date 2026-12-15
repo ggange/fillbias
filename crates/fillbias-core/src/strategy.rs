@@ -53,6 +53,8 @@ pub struct Fill {
     pub position_after: i64,
     /// Best bid + best ask at the time of the fill (exact; mid = this / 2).
     pub mid_x2: Option<i64>,
+    /// Best ask − best bid at the time of the fill.
+    pub book_spread: Option<i64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -72,6 +74,10 @@ const SIDES: [Side; 2] = [Side::Bid, Side::Ask];
 
 pub fn mid_x2(book: &Book) -> Option<i64> {
     Some(book.best_bid()?.0.0 + book.best_ask()?.0.0)
+}
+
+pub fn book_spread(book: &Book) -> Option<i64> {
+    Some(book.best_ask()?.0.0 - book.best_bid()?.0.0)
 }
 
 pub struct Run {
@@ -230,6 +236,7 @@ impl Run {
             fee_e16: fee,
             position_after: self.acct.position,
             mid_x2: mid_x2(book),
+            book_spread: book_spread(book),
         });
         if done {
             self.active[i] = None;

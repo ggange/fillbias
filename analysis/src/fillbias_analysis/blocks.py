@@ -15,7 +15,8 @@ Per (run, block), additive columns:
   events                  fill events (partial fills count separately)
   orders                  orders whose first fill falls in the block
   notional                filled notional, quote currency
-  q_spread, q_spread_n    sum of qty x spread_bps, and the qty it covers
+  q_spread, q_spread_n    sum of qty x spread_captured_bps, and the qty it covers
+  q_book, q_book_n        the same for the quoted spread at fill time (book_spread_bps)
   q_mk_<h>, q_mk_<h>_n    the same for each markout horizon (null markouts excluded)
   pnl                     change in gross mark-to-market PnL (cash + position x mid)
                           over the block's *live* time only
@@ -190,7 +191,9 @@ def make_blocks(rs: ResultSet, block_s: int = 300) -> Blocks:
         put("events", np.bincount(b, minlength=n).astype(float))
         put("orders", np.bincount(b, weights=first_fill.astype(float), minlength=n))
         put("notional", np.bincount(b, weights=f["notional"].to_numpy(), minlength=n))
-        for col, out in [("spread_bps", "q_spread")] + [(f"markout_{h}_bps", f"q_mk_{h}") for h in HORIZONS]:
+        weighted = [("spread_captured_bps", "q_spread"), ("book_spread_bps", "q_book")]
+        weighted += [(f"markout_{h}_bps", f"q_mk_{h}") for h in HORIZONS]
+        for col, out in weighted:
             v = f[col].to_numpy()
             ok = np.isfinite(v)
             put(out, np.bincount(b[ok], weights=(q * v)[ok], minlength=n))

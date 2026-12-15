@@ -61,7 +61,8 @@ def metric_list(fees_bps: list[float]) -> list[Metric]:
         Metric("qty_per_h", "Filled qty / live h", "quote sizes", _ratio("qty", "live_s", 3600)),
         Metric("orders_per_h", "Filled orders / live h", "orders", _ratio("orders", "live_s", 3600)),
         Metric("events_per_h", "Fill events / live h", "events", _ratio("events", "live_s", 3600)),
-        Metric("spread_bps", "Spread captured", "bps", _ratio("q_spread", "q_spread_n")),
+        Metric("spread_captured", "Spread captured", "bps", _ratio("q_spread", "q_spread_n")),
+        Metric("book_spread", "Quoted spread at fill", "bps", _ratio("q_book", "q_book_n")),
     ]
     ms += [Metric(f"markout_{h}", f"Markout {h}", "bps", _ratio(f"q_mk_{h}", f"q_mk_{h}_n")) for h in HORIZONS]
     ms += [Metric(f"adverse_{h}", f"Adverse selection {h}", "bps", _adverse(h)) for h in ("1s", "30s")]

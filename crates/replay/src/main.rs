@@ -24,7 +24,7 @@ use fillbias_core::events::{CapEvent, meta_type, parse_record};
 use fillbias_core::feed::{Feed, FeedStats, SimEvent};
 use fillbias_core::fill::ModelKind;
 use fillbias_core::fixed::{Qty, SCALE, Side};
-use fillbias_core::sim::{HORIZON_NAMES, Sim, SimOutput};
+use fillbias_core::sim::{HORIZON_NAMES, PnlParts, Sim, SimOutput};
 use fillbias_core::strategy::{ProbeConfig, Run};
 use parquet::arrow::ArrowWriter;
 use parquet::basic::{Compression, ZstdLevel};
@@ -192,7 +192,8 @@ fn fills_batch(o: &fillbias_core::sim::RunOutput) -> Result<RecordBatch> {
         Field::new("fee", DataType::Float64, false),
         Field::new("position_after", DataType::Float64, false),
         Field::new("mid", DataType::Float64, true),
-        Field::new("spread_bps", DataType::Float64, true),
+        Field::new("spread_captured_bps", DataType::Float64, true),
+        Field::new("book_spread_bps", DataType::Float64, true),
     ];
     let mut cols: Vec<ArrayRef> = vec![
         Arc::new(rows.iter().map(|r| r.fill.t_us).collect::<Int64Array>()),
@@ -218,7 +219,8 @@ fn fills_batch(o: &fillbias_core::sim::RunOutput) -> Result<RecordBatch> {
         col_f(&|r| Some(f64_e16(r.fill.fee_e16))),
         col_f(&|r| Some(f64_e8(r.fill.position_after))),
         col_f(&|r| r.fill.mid_x2.map(|m| f64_e8(m) / 2.0)),
-        col_f(&|r| r.spread_bps),
+        col_f(&|r| r.spread_captured_bps),
+        col_f(&|r| r.book_spread_bps),
     ];
     for (i, h) in HORIZON_NAMES.iter().enumerate() {
         fields.push(Field::new(
@@ -256,12 +258,16 @@ fn write_outputs(a: &Args, r: &Replayed) -> Result<serde_json::Value> {
         // Mark to the last mid seen (if the book was live at the end).
         let mtm =
             last_mid.map(|m| f64_e16(acct.cash_e16) + f64_e8(acct.position) * f64_e8(m) / 2.0);
+        // Gross PnL to the last mid = spread captured + mid move afterwards (R5.7).
+        let parts = last_mid.map(|m| PnlParts::new(&run.fills, m));
         runs_json.push(json!({
             "name": run.name, "config": cfg_json,
             "orders_placed": run.orders_placed, "post_only_rejects": run.post_only_rejects,
             "fills": acct.n_fills, "volume": f64_e8(acct.volume),
             "final_position": f64_e8(acct.position), "cash": f64_e16(acct.cash_e16),
             "fees": f64_e16(acct.fees_e16), "pnl_mtm_last_mid": mtm,
+            "pnl_spread_captured": parts.map(|p| f64_e16(p.spread_x2) / 2.0),
+            "pnl_mid_move": parts.map(|p| f64_e16(p.mid_move_x2) / 2.0),
         }));
     }
     let grid = r.out.mids.sample(1_000_000);

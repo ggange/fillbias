@@ -19,7 +19,7 @@ def write_set(path, fills, live, mids):
     for t, side, px, qty, pos, mk in fills:
         rows.append(
             dict(t_us=t, order_id=len(rows) + 1, side=side, px=px, qty=qty, notional=px * qty,
-                 position_after=pos, spread_bps=1.0, **{c: mk for c in cols})
+                 position_after=pos, spread_captured_bps=1.0, book_spread_bps=2.0, **{c: mk for c in cols})
         )
     pl.DataFrame(rows).write_parquet(path / "r.parquet")
     pl.DataFrame({"t_us": [m[0] for m in mids], "mid": [m[1] for m in mids]}).write_parquet(path / "mid_1s.parquet")

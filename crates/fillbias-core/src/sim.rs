@@ -226,8 +226,10 @@ impl MidSeries {
 #[derive(Debug, Clone, PartialEq)]
 pub struct FillRow {
     pub fill: Fill,
-    /// Mid at fill time vs fill price ("half-spread captured").
-    pub spread_bps: Option<f64>,
+    /// Mid at fill time vs fill price ("spread captured", at most half the spread).
+    pub spread_captured_bps: Option<f64>,
+    /// Quoted spread (best ask − best bid) at fill time, bps of the mid.
+    pub book_spread_bps: Option<f64>,
     /// Mid at t + h vs fill price, for each of [`HORIZONS_US`]. Negative = adverse.
     pub markout_bps: [Option<f64>; 4],
 }
@@ -246,12 +248,54 @@ impl FillRow {
     fn new(f: &Fill, mids: &MidSeries) -> Self {
         FillRow {
             fill: f.clone(),
-            spread_bps: f.mid_x2.map(|m| signed_bps(f.side, f.px, m)),
+            spread_captured_bps: f.mid_x2.map(|m| signed_bps(f.side, f.px, m)),
+            book_spread_bps: f
+                .book_spread
+                .zip(f.mid_x2)
+                .map(|(s, m)| crate::book::spread_bps(s, m)),
             markout_bps: HORIZONS_US.map(|h| {
                 mids.markout_mid(f.t_us, h)
                     .map(|m| signed_bps(f.side, f.px, m))
             }),
         }
+    }
+}
+
+/// Gross PnL split into what was captured at the fill and what the mid did afterwards:
+/// `sum(s q (m_T - p)) = sum(s q (m_i - p)) + sum(s q (m_T - m_i))`.
+///
+/// Exact: every term is kept doubled (`mid_x2`), in 1e-16 quote units. A fill with no
+/// mid at fill time (one side of the book empty) books all of its PnL in `mid_move`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PnlParts {
+    /// `2 * sum(s_i q_i (m_i - p_i))`.
+    pub spread_x2: i128,
+    /// `2 * sum(s_i q_i (m_T - m_i))`.
+    pub mid_move_x2: i128,
+    /// Fees paid, 1e-16 quote units (not doubled).
+    pub fees: i128,
+}
+
+impl PnlParts {
+    pub fn new(fills: &[Fill], mid_x2_end: i64) -> Self {
+        let mut p = PnlParts {
+            spread_x2: 0,
+            mid_move_x2: 0,
+            fees: 0,
+        };
+        for f in fills {
+            let s: i128 = match f.side {
+                Side::Bid => 1,
+                Side::Ask => -1,
+            };
+            let q = i128::from(f.qty.0);
+            let px_x2 = 2 * i128::from(f.px.0);
+            let m_i = f.mid_x2.map_or(px_x2, i128::from);
+            p.spread_x2 += s * q * (m_i - px_x2);
+            p.mid_move_x2 += s * q * (i128::from(mid_x2_end) - m_i);
+            p.fees += f.fee_e16;
+        }
+        p
     }
 }
 
@@ -341,6 +385,35 @@ mod tests {
                 // q = [touch, ahead, prop, behind, through]
                 prop_assert!(q[4] <= q[3] && q[3] <= q[2] && q[2] <= q[1] && q[1] <= q[0],
                     "order {}: {:?}", id, q);
+            }
+        }
+
+        /// R5.7: spread captured + mid move − fees equals cash + inventory marked at the
+        /// final mid, exactly.
+        #[test]
+        fn pnl_decomposition_reconciles(seed in any::<u64>()) {
+            let cfg = ProbeConfig {
+                size: Qty(3),
+                inventory_limit: None,
+                latency_us: 0,
+                requote_on_fill: true,
+                fee_mbp: 750,
+            };
+            let mut sim = Sim::new(runs(&cfg));
+            for ev in synth_events(&SynthParams { seed, steps: 200, trades_per_step: 3, loss_pct: 0 }) {
+                sim.on_event(ev);
+            }
+            let out = sim.finish();
+            let m_t = out.mids.at(i64::MAX);
+            prop_assert!(m_t.is_some(), "no losses, so the book is live at the end");
+            let m_t = m_t.unwrap();
+            prop_assert!(out.runs.iter().any(|r| !r.run.fills.is_empty()));
+            for r in &out.runs {
+                let p = PnlParts::new(&r.run.fills, m_t);
+                let a = &r.run.acct;
+                let mtm_x2 = 2 * a.cash_e16 + i128::from(a.position) * i128::from(m_t);
+                prop_assert_eq!(p.spread_x2 + p.mid_move_x2 - 2 * p.fees, mtm_x2);
+                prop_assert_eq!(p.fees, a.fees_e16);
             }
         }
 

@@ -29,13 +29,17 @@ def write_results(root, hours=2, set_name="headline", latency_us=0):
                 side = "buy" if (k + j) % 2 == 0 else "sell"
                 pos = round(pos + (0.001 if side == "buy" else -0.001), 6)
                 rows.append(dict(t_us=int(t) + j, order_id=len(rows) + 1, side=side, px=100.0, qty=0.001,
-                                 notional=0.1, position_after=pos, spread_bps=0.5,
+                                 notional=0.1, position_after=pos, spread_captured_bps=0.5, book_spread_bps=1.0,
                                  markout_100ms_bps=-0.5, markout_1s_bps=-1.0, markout_5s_bps=-1.0,
                                  markout_30s_bps=None if k % 10 == 0 else -1.5))
         name = f"{m}_lat{latency_us // 1000}ms_fee0bps"
         pl.DataFrame(rows).write_parquet(d / f"{name}.parquet")
-        runs.append({"name": name, "config": {"model": m, "latency_us": latency_us, "size": "0.00100000",
-                                              "inventory_limit": "0.01000000", "requote_on_fill": True}})
+        runs.append({"name": name,
+                     "config": {"model": m, "latency_us": latency_us, "size": "0.00100000",
+                                "inventory_limit": "0.01000000", "requote_on_fill": True},
+                     # Made-up whole-run split; only its consistency is checked.
+                     "pnl_spread_captured": 0.05 * MULT[m], "pnl_mid_move": -0.02 * MULT[m],
+                     "pnl_mtm_last_mid": 0.03 * MULT[m], "fees": 0.0})
     grid = np.arange(T0 + US, end + 1, US)
     pl.DataFrame({"t_us": grid, "mid": np.full(len(grid), 100.0)}).write_parquet(d / "mid_1s.parquet")
     (d / "summary.json").write_text(json.dumps(
@@ -52,13 +56,18 @@ def test_report_end_to_end(tmp_path):
     js = json.loads((out / "results.json").read_text())
     h = js["sets"]["headline"]
     assert h["n_blocks"] == 24
+    assert h["vs_ref"]["touch"]["markout_5s_diff"]["point"] == pytest.approx(0.0)
     r = h["vs_ref"]["touch"]["qty_ratio"]
     # Exactly 2x in every block, so every bootstrap replicate is exactly 2.
     assert r["point"] == pytest.approx(2.0) and r["lo"] == pytest.approx(2.0) and r["hi"] == pytest.approx(2.0)
     pm = h["per_model"]["queue-prop"]
     assert pm["qty_per_h"]["point"] == pytest.approx(200.0)  # 400 fills of one quote size in 2 h
     assert pm["markout_30s"]["point"] == pytest.approx(-1.5)  # null markouts excluded, not zero
-    assert pm["spread_bps"]["point"] == pytest.approx(0.5)
+    assert pm["spread_captured"]["point"] == pytest.approx(0.5)
+    d = h["pnl_decomposition_usdt"]["touch"]
+    assert d["gross"] == pytest.approx(d["check_mtm_plus_fees"]) and d["gross"] == pytest.approx(0.06)
+    assert "**Gross PnL decomposition**" in (out / "results.md").read_text()
+    assert pm["book_spread"]["point"] == pytest.approx(1.0)
     # Constant mid, 0.1 USDT notional per fill, alternating sides at the same price: PnL 0.
     assert pm["pnl_per_h_fee0"]["point"] == pytest.approx(0.0, abs=1e-9)
     # A 1 bps maker fee on 20 USDT notional per hour costs 0.002 USDT/h, and 1 bps of notional.

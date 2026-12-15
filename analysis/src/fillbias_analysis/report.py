@@ -61,6 +61,7 @@ def analyse_set(rs: ResultSet, block_s: int, reference: str, fees: list[float], 
             "qty_ratio": paired(b, mk["qty_per_h"], i, ref, "ratio", c),
             "orders_ratio": paired(b, mk["orders_per_h"], i, ref, "ratio", c),
             "markout_1s_diff": paired(b, mk["markout_1s"], i, ref, "diff", c),
+            "markout_5s_diff": paired(b, mk["markout_5s"], i, ref, "diff", c),
             "markout_30s_diff": paired(b, mk["markout_30s"], i, ref, "diff", c),
             **{f"pnl_per_h_fee{f:g}_diff": paired(b, mk[f"pnl_per_h_fee{f:g}"], i, ref, "diff", c) for f in fees},
         }
@@ -152,6 +153,20 @@ def vs_headline(results: dict, set_name: str, model: str, reps: int, seed: int) 
             "markout_1s_diff": paired(both, mk["markout_1s"], 0, 1, "diff", c)}
 
 
+def decomposition(rs: ResultSet) -> dict[str, dict[str, float]]:
+    """R5.7, from replay's exact integer split: gross PnL over the whole run, marked to the
+    last mid, = spread captured at the fills + what the mid did afterwards. Whole run means
+    outages included (unlike the per-hour figures, which use live time only)."""
+    out = {}
+    for r in rs.summary["runs"]:
+        sc, mm = r.get("pnl_spread_captured"), r.get("pnl_mid_move")
+        if sc is None or mm is None:
+            continue
+        out[r["config"]["model"]] = {"spread_captured": sc, "mid_move": mm, "gross": sc + mm,
+                                     "check_mtm_plus_fees": r["pnl_mtm_last_mid"] + r["fees"]}
+    return out
+
+
 def _same_but_latency(a: dict, b: dict) -> bool:
     keys = ("size", "inventory_limit", "requote_on_fill")
     return all(a.get(k) == b.get(k) for k in keys)
@@ -213,10 +228,19 @@ def render_markdown(results: dict, sens: dict, reference: str, fees: list[float]
         v = h["vs_ref"].get(m)
         if v is None:
             continue
-        rows.append([m, v["qty_ratio"].fmt(2), v["markout_1s_diff"].fmt(2), v["markout_30s_diff"].fmt(2)]
+        rows.append([m, v["qty_ratio"].fmt(2), v["markout_1s_diff"].fmt(2), v["markout_5s_diff"].fmt(2),
+                     v["markout_30s_diff"].fmt(2)]
                     + [v[f"pnl_per_h_fee{f:g}_diff"].fmt(1) for f in fees])
-    lines += [_md_table(["model", "filled qty ratio", "Δ markout 1 s (bps)", "Δ markout 30 s (bps)"]
+    lines += [_md_table(["model", "filled qty ratio", "Δ markout 1 s (bps)", "Δ markout 5 s (bps)",
+                         "Δ markout 30 s (bps)"]
                         + [f"Δ PnL / live h, fee {f:g} bps (USDT)" for f in fees], rows), ""]
+    dec = h.get("decomposition") or {}
+    if dec:
+        lines += ["**Gross PnL decomposition** (headline set, whole run including outages, USDT; "
+                  "spread captured + mid move afterwards = gross PnL marked to the last mid)", ""]
+        rows = [[m, f"{d['spread_captured']:.2f}", f"{d['mid_move']:.2f}", f"{d['gross']:.2f}"]
+                for m in plots.MODEL_ORDER if (d := dec.get(m))]
+        lines += [_md_table(["model", "spread captured", "mid move after fill", "gross PnL"], rows), ""]
     lines += ["**Robustness: filled-quantity ratio against "
               f"`{reference}` in each set**", ""]
     rows = []
@@ -262,6 +286,7 @@ def main(argv: list[str] | None = None) -> None:
     results = {k: analyse_set(loaded[k], block_s, a.reference, fees, a.reps, a.seed) for k in order}
     for k in order:
         results[k]["at_limit"] = time_at_limit(loaded[k])
+        results[k]["decomposition"] = decomposition(loaded[k])
     for k in order:
         if k != "headline":
             results[k]["ref_vs_headline"] = vs_headline(results, k, a.reference, a.reps, a.seed)
@@ -279,6 +304,7 @@ def main(argv: list[str] | None = None) -> None:
                 "per_model": {m: {key: _est_json(e) for key, e in r.items()} for m, r in s["per_model"].items()},
                 "vs_ref": {m: {key: _est_json(e) for key, e in r.items()} for m, r in s["vs_ref"].items()},
                 "time_at_limit": s["at_limit"],
+                "pnl_decomposition_usdt": s["decomposition"],
                 "reference_vs_headline": ({m: _est_json(e) for m, e in s["ref_vs_headline"].items()}
                                           if s.get("ref_vs_headline") else None),
                 "outage_remark_usdt": {m: float(s["blocks"].sums["pnl_gap"][i].sum())

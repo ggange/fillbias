@@ -2,11 +2,17 @@
 //!
 //! Nothing in here touches the network or an async runtime, so every piece can be
 //! unit-tested with hand-written inputs and replayed deterministically.
+//!
+//! Data path: `capture` (raw lines) → `events` (typed) → `feed` (book sync +
+//! exchange-time ordering) → `sim` (one shared `book`, N × [`strategy::Run`], each with
+//! a `fill` model and `accounting`).
 
+pub mod accounting;
 pub mod binance;
 pub mod book;
 pub mod capture;
 pub mod events;
+pub mod fill;
 pub mod fixed;
 pub mod sync;
 pub mod time;

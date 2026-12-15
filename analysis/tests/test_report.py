@@ -76,6 +76,10 @@ def test_latency_sweep_table_and_mixed_set_rejected(tmp_path):
     assert "| 0 ms (headline) | 2.00 [2.00, 2.00]" in md
     assert "| 50 ms (latency_50ms) | 2.00 [2.00, 2.00]" in md
     assert "latency 50 ms" in md  # robustness row says which latency
+    # Same synthetic fills at both latencies: the paired cross-set ratio is exactly 1.
+    vh = json.loads((out / "results.json").read_text())["sets"]["latency_50ms"]["reference_vs_headline"]
+    assert vh["qty_ratio"]["lo"] == pytest.approx(1.0) and vh["qty_ratio"]["hi"] == pytest.approx(1.0)
+    assert vh["markout_1s_diff"]["point"] == pytest.approx(0.0, abs=1e-12)
 
     # Two latencies in one set: the report must refuse, not keep one of them silently.
     mixed = tmp_path / "mixed"

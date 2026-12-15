@@ -22,24 +22,25 @@ adverse selection and net PnL per fill model, with block-bootstrap 95% CIs._
 The probe's placements and cancels are delayed by a fixed order latency, and the
 headline replay is repeated at each value. Ratios are against the queue-aware model
 with proportional cancel allocation (`queue-prop`). Brackets are 95% block-bootstrap
-intervals (5 min blocks), paired within each latency.
+intervals (5 min blocks), all paired.
 
-| order latency | touch / queue-prop filled qty | through / queue-prop filled qty | touch − queue-prop markout 1 s (bps) | queue-prop filled qty / live h (quote sizes) |
-|---|--:|--:|--:|--:|
-| 0 ms | 1.99 [1.81, 2.17] | 0.86 [0.84, 0.87] | 0.63 [0.55, 0.69] | 3371 [2696, 4329] |
-| 10 ms | 1.97 [1.79, 2.17] | 0.86 [0.84, 0.88] | 0.63 [0.56, 0.68] | 3311 [2642, 4290] |
-| 50 ms | 1.98 [1.79, 2.20] | 0.86 [0.84, 0.88] | 0.66 [0.59, 0.72] | 2993 [2370, 3900] |
-| 100 ms | 2.00 [1.80, 2.21] | 0.85 [0.83, 0.88] | 0.63 [0.57, 0.67] | 2611 [2114, 3278] |
-| 150 ms | 2.04 [1.86, 2.24] | 0.86 [0.83, 0.88] | 0.64 [0.59, 0.69] | 2324 [1913, 2845] |
-| 250 ms | 1.98 [1.79, 2.18] | 0.87 [0.85, 0.89] | 0.64 [0.59, 0.68] | 2062 [1732, 2452] |
+| order latency | touch / queue-prop filled qty | through / queue-prop filled qty | touch − queue-prop markout 1 s (bps) | queue-prop filled qty vs 0 ms | queue-prop Δ markout 1 s vs 0 ms (bps) |
+|---|--:|--:|--:|--:|--:|
+| 0 ms | 1.99 [1.81, 2.17] | 0.86 [0.84, 0.87] | 0.63 [0.55, 0.69] | 1 | 0 |
+| 10 ms | 1.97 [1.79, 2.17] | 0.86 [0.84, 0.88] | 0.63 [0.56, 0.68] | 0.98 [0.97, 0.99] | −0.01 [−0.03, 0.01] |
+| 50 ms | 1.98 [1.79, 2.20] | 0.86 [0.84, 0.88] | 0.66 [0.59, 0.72] | 0.89 [0.88, 0.90] | −0.05 [−0.08, −0.02] |
+| 100 ms | 2.00 [1.80, 2.21] | 0.85 [0.83, 0.88] | 0.63 [0.57, 0.67] | 0.77 [0.75, 0.80] | 0.02 [−0.00, 0.03] |
+| 150 ms | 2.04 [1.86, 2.24] | 0.86 [0.83, 0.88] | 0.64 [0.59, 0.69] | 0.69 [0.65, 0.73] | 0.05 [0.00, 0.11] |
+| 250 ms | 1.98 [1.79, 2.18] | 0.87 [0.85, 0.89] | 0.64 [0.59, 0.68] | 0.61 [0.56, 0.66] | 0.07 [−0.01, 0.17] |
 
 - The **bias does not depend on latency** in this range. Touch fills about twice what
   the queue-aware model fills, with about 0.6 bps better 1 s markouts, at every value.
-- **Latency lowers fills for every model**, by roughly the same factor. At 250 ms the
-  queue-aware model fills about 40% less than at 0 ms, so the ratios hold.
-- Each latency is a separate result set, so the comparison *across* latencies is not
-  paired, and its intervals overlap. Read the bottom-right column as a trend, not a
-  measured effect size.
+- **Latency lowers fills for every model**, by roughly the same factor, so the ratios
+  hold. At 250 ms the queue-aware model fills 0.61 [0.56, 0.66] of what it fills at 0 ms.
+- **Markouts barely move**: the change is under 0.1 bps at every latency. In this range
+  latency costs fills, not fill quality.
+- The last two columns compare each latency with 0 ms on the same resampled blocks.
+  This works because every set is replayed from the same frozen copy of the capture.
 - The latency applies to order entry only. The probe still sees the book at the
   exchange's event time; see Limits.
 

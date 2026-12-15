@@ -23,7 +23,7 @@ from pathlib import Path
 import numpy as np
 
 from . import plots
-from .blocks import HORIZONS, ResultSet, load_set, make_blocks
+from .blocks import HORIZONS, Blocks, ResultSet, load_set, make_blocks
 from .bootstrap import DEFAULT_SEED, Estimate
 from .metrics import counts_for, metric_list, paired, run_metrics
 
@@ -134,6 +134,24 @@ def _md_table(header: list[str], rows: list[list[str]]) -> str:
     return "\n".join(out)
 
 
+def vs_headline(results: dict, set_name: str, model: str, reps: int, seed: int) -> dict[str, Estimate] | None:
+    """`model` in `set_name` against `model` in the headline set, paired on the same blocks.
+
+    Valid only when both sets were replayed from the same capture, so their blocks cover
+    the same time; otherwise returns None.
+    """
+    a, h = results[set_name]["blocks"], results["headline"]["blocks"]
+    if a.block_s != h.block_s or not np.array_equal(a.start_us, h.start_us):
+        return None
+    ia, ih = list(results[set_name]["per_model"]).index(model), list(results["headline"]["per_model"]).index(model)
+    both = Blocks(a.block_s, a.start_us, [a.run_names[ia], h.run_names[ih]],
+                  {k: np.stack([a.sums[k][ia], h.sums[k][ih]]) for k in a.sums})
+    c = counts_for(both, reps, seed)
+    mk = {m.key: m for m in metric_list([0.0])}
+    return {"qty_ratio": paired(both, mk["qty_per_h"], 0, 1, "ratio", c),
+            "markout_1s_diff": paired(both, mk["markout_1s"], 0, 1, "diff", c)}
+
+
 def _same_but_latency(a: dict, b: dict) -> bool:
     keys = ("size", "inventory_limit", "requote_on_fill")
     return all(a.get(k) == b.get(k) for k in keys)
@@ -150,11 +168,15 @@ def _latency_table(results: dict, reference: str) -> list[str]:
     for lat, k in sweep:
         s = results[k]
         ref = s["per_model"][reference]
+        vh = s.get("ref_vs_headline")
         rows.append([f"{lat / 1000:g} ms ({k})", s["vs_ref"]["touch"]["qty_ratio"].fmt(2),
                      s["vs_ref"]["through"]["qty_ratio"].fmt(2), s["vs_ref"]["touch"]["markout_1s_diff"].fmt(2),
-                     ref["qty_per_h"].fmt(0), ref["markout_1s"].fmt(2), ref["markout_30s"].fmt(2)])
+                     ref["qty_per_h"].fmt(0),
+                     "1" if k == "headline" else vh["qty_ratio"].fmt(2) if vh else "n/a (other data)",
+                     "0" if k == "headline" else vh["markout_1s_diff"].fmt(2) if vh else "n/a (other data)"])
     head = ["order latency", "touch / ref filled qty", "through / ref filled qty", "touch − ref markout 1 s (bps)",
-            f"{reference} filled qty / live h", f"{reference} markout 1 s (bps)", f"{reference} markout 30 s (bps)"]
+            f"{reference} filled qty / live h", f"{reference} filled qty vs 0 ms (paired)",
+            f"{reference} Δ markout 1 s vs 0 ms (bps, paired)"]
     return ["**Order-latency sweep** (headline settings; latency added to placements and cancels, "
             "on top of the real feed delay, which is not simulated)", "", _md_table(head, rows), ""]
 
@@ -240,6 +262,9 @@ def main(argv: list[str] | None = None) -> None:
     results = {k: analyse_set(loaded[k], block_s, a.reference, fees, a.reps, a.seed) for k in order}
     for k in order:
         results[k]["at_limit"] = time_at_limit(loaded[k])
+    for k in order:
+        if k != "headline":
+            results[k]["ref_vs_headline"] = vs_headline(results, k, a.reference, a.reps, a.seed)
     sens_lens = [int(float(x) * 60) for x in a.sensitivity.split(",")]
     sens = sensitivity(loaded["headline"], sens_lens, a.reference, a.reps, a.seed)
 
@@ -254,6 +279,8 @@ def main(argv: list[str] | None = None) -> None:
                 "per_model": {m: {key: _est_json(e) for key, e in r.items()} for m, r in s["per_model"].items()},
                 "vs_ref": {m: {key: _est_json(e) for key, e in r.items()} for m, r in s["vs_ref"].items()},
                 "time_at_limit": s["at_limit"],
+                "reference_vs_headline": ({m: _est_json(e) for m, e in s["ref_vs_headline"].items()}
+                                          if s.get("ref_vs_headline") else None),
                 "outage_remark_usdt": {m: float(s["blocks"].sums["pnl_gap"][i].sum())
                                        for i, m in enumerate(r.model for r in loaded[k].runs)},
             }

@@ -89,6 +89,7 @@ one aggressive order sweeping the book would re-fill a stale quote once per trad
 | Reference fill model | queue-aware, cancels allocated proportionally | middle of the plausible range; "ahead" and "behind" bound it |
 | Markout reference price | mid | with a one-tick BTCUSDT spread, microprice differs from mid by less than a tick |
 | Bootstrap block length | 5 min, re-run at 1, 15, 30 min | conclusions must not depend on it; the report shows all four |
+| Headline comparison | touch vs queue-prop: filled qty per live hour (ratio) and 5 s markout (difference), paired | fixed on 2026-12-15, before the full-capture run but after seeing the first hour; 1 s and 30 s markouts are also shown |
 | Maker fee | 0, 7.5, 10 bps | gross; VIP 0 with the BNB discount; VIP 0 standard ([fee schedule](https://www.binance.com/en/fee/schedule), read 2026-12-15) |
 
 Fees scale with filled notional, so they do not cancel between models: a model that
@@ -129,8 +130,8 @@ This is a measurement exercise, not a trading system. Specifically:
   size decrease was a trade or a cancel is therefore partly a modelling choice.
 - **Simulated orders take no queue space and have no market impact.** Nobody reacts to
   our quotes, and our size never sits in the book other participants see.
-- **Public-internet latency.** Data is received in Brussels over the public internet.
-  The local clock is NTP-synced. A clock probe against Binance's server time gives the
+- **Not low latency; delays include clock offset.** Data is received in Brussels over
+  the public internet, on a laptop. The local clock is NTP-synced. A clock probe against Binance's server time gives the
   offset only to within ±RTT/2 (about ±120–160 ms), so the exchange-to-receive delay is
   reported as a band. Measured on the first 1.47 live hours (15 Dec, `capcheck`), with
   receive time minus Binance's event time `E`:

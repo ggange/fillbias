@@ -21,15 +21,23 @@
 //!
 //! Every frame is stamped and handed to the writer *before* anything else looks at it,
 //! so the capture is complete even if parsing or the book check has a bug.
+//!
+//! The live book (`fillbias_core::sync::BookSync`, one per symbol) is a *monitor*: it
+//! tells us, and the capture, when the stream is intact. Replay re-runs the same
+//! state machine over the raw capture, so it never depends on the recorder's book.
+//! On a gap (update rule (b)) the doc says "restart the process from the beginning",
+//! which includes step 1 (open a connection), so we reconnect.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
-use fillbias_core::binance::{StreamMsg, parse_stream_msg};
+use fillbias_core::binance::{StreamMsg, parse_snapshot, parse_stream_msg};
 use fillbias_core::capture::Kind;
+use fillbias_core::sync::{BookSync, SyncStep};
 use futures_util::{SinkExt, StreamExt};
 use serde_json::json;
 use tokio::sync::{mpsc, watch};
@@ -47,6 +55,11 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 /// A connection that lived this long counts as healthy and resets the backoff.
 const HEALTHY_AFTER: Duration = Duration::from_secs(300);
 const STATS_EVERY: Duration = Duration::from_secs(60);
+/// Step 4 "go back to step 3": wait a moment so the next snapshot is newer.
+const REFETCH_DELAY: Duration = Duration::from_secs(1);
+
+/// Debug-only gap injection fires at most once per run.
+static GAP_INJECTED: AtomicBool = AtomicBool::new(false);
 
 /// Shared, cheaply clonable handles every task needs.
 #[derive(Clone)]
@@ -158,6 +171,7 @@ struct Counters {
     trades: u64,
     other: u64,
     parse_errors: u64,
+    stale: u64,
     trade_id_jumps: u64,
     /// recv_us − E_us samples for this stats window.
     delay_us: Vec<i64>,
@@ -182,7 +196,9 @@ async fn connect_and_stream(ctx: &Ctx, conn: u32) -> Result<String> {
     // when the connection ends aborts any that are still retrying.
     let mut fetches = JoinSet::new();
     let (snap_tx, mut snap_rx) = mpsc::unbounded_channel::<SnapshotBody>();
-    let mut requested: HashSet<String> = HashSet::new();
+    let mut books: HashMap<String, BookSync> = HashMap::new();
+    let mut crossed: HashMap<String, bool> = HashMap::new();
+    let connected_at = Instant::now();
     let mut last_trade_id: HashMap<String, u64> = HashMap::new();
     let mut c = Counters::default();
     let mut stats_at = Instant::now();
@@ -213,7 +229,58 @@ async fn connect_and_stream(ctx: &Ctx, conn: u32) -> Result<String> {
             Ev::Snapshot(s) => {
                 // Written at the point the live sync consumes it (see capture docs).
                 ctx.record(conn, Kind::Snapshot, format!("{} {}", s.symbol, s.body));
-                tracing::info!(conn, symbol = %s.symbol, bytes = s.body.len(), "snapshot recorded");
+                let sync = books.entry(s.symbol.clone()).or_default();
+                let step = match parse_snapshot(&s.body) {
+                    Ok(snap) => sync.on_snapshot(&snap),
+                    Err(e) => {
+                        ctx.meta(conn, json!({"type": "snapshot_unparseable", "symbol": s.symbol, "error": e.to_string()}));
+                        fetches.spawn(snapshot::fetch(
+                            ctx.clone(),
+                            conn,
+                            s.symbol.clone(),
+                            REFETCH_DELAY,
+                            snap_tx.clone(),
+                        ));
+                        continue;
+                    }
+                };
+                match step {
+                    SyncStep::Synced { discarded, applied } => {
+                        let id = sync.book().map(|b| b.update_id());
+                        ctx.meta(
+                            conn,
+                            json!({"type": "sync_ok", "symbol": s.symbol, "update_id": id,
+                                              "discarded": discarded, "applied": applied}),
+                        );
+                        tracing::info!(conn, symbol = %s.symbol, discarded, applied, "book synced");
+                    }
+                    SyncStep::SnapshotTooOld {
+                        last_update_id,
+                        first_u,
+                    } => {
+                        ctx.meta(conn, json!({"type": "snapshot_too_old", "symbol": s.symbol,
+                                              "last_update_id": last_update_id, "first_u": first_u}));
+                        tracing::warn!(conn, symbol = %s.symbol, "snapshot older than first event; refetching (step 4)");
+                        fetches.spawn(snapshot::fetch(
+                            ctx.clone(),
+                            conn,
+                            s.symbol.clone(),
+                            REFETCH_DELAY,
+                            snap_tx.clone(),
+                        ));
+                    }
+                    SyncStep::Gap { local_id, first_id } => {
+                        ctx.meta(
+                            conn,
+                            json!({"type": "gap", "symbol": s.symbol, "at": "sync",
+                                              "local_id": local_id, "first_id": first_id}),
+                        );
+                        return Ok(format!("gap during sync for {}", s.symbol));
+                    }
+                    other => {
+                        ctx.meta(conn, json!({"type": "sync_note", "symbol": s.symbol, "step": format!("{other:?}")}));
+                    }
+                }
             }
             Ev::Frame(None) => return Ok("stream ended".into()),
             Ev::Frame(Some(Err(e))) => return Err(e).context("websocket read"),
@@ -222,21 +289,57 @@ async fn connect_and_stream(ctx: &Ctx, conn: u32) -> Result<String> {
                 match msg {
                     Message::Text(t) => {
                         let text = t.as_str();
+                        if let Some(after) = ctx.args.inject_gap_after_secs
+                            && connected_at.elapsed() >= Duration::from_secs(after)
+                            && text.contains("@depth")
+                            && !GAP_INJECTED.swap(true, Ordering::Relaxed)
+                        {
+                            // Debug: drop this depth frame from both the capture and the
+                            // book, exactly as a lost message would look.
+                            ctx.meta(conn, json!({"type": "injected_drop"}));
+                            tracing::warn!(conn, "debug: dropped one depth frame");
+                            continue;
+                        }
                         ctx.record_at(recv_ns, mono_ns, conn, Kind::Ws, text.to_owned());
                         c.frames += 1;
                         match parse_stream_msg(text) {
                             Ok(StreamMsg::Depth(d)) => {
                                 c.depth += 1;
                                 c.delay_us.push(recv_ns / 1000 - d.event_time);
-                                if requested.insert(d.symbol.clone()) {
-                                    // Step 2 done for this symbol: first event buffered
-                                    // (in the capture). Step 3: fetch the snapshot.
-                                    fetches.spawn(snapshot::fetch(
-                                        ctx.clone(),
-                                        conn,
-                                        d.symbol.clone(),
-                                        snap_tx.clone(),
-                                    ));
+                                let symbol = d.symbol.clone();
+                                let sync = books.entry(symbol.clone()).or_default();
+                                match sync.on_depth(d) {
+                                    SyncStep::NeedSnapshot { first_u } => {
+                                        // Step 2 done: first event buffered. Step 3: fetch.
+                                        ctx.meta(conn, json!({"type": "buffering", "symbol": symbol, "first_u": first_u}));
+                                        fetches.spawn(snapshot::fetch(
+                                            ctx.clone(),
+                                            conn,
+                                            symbol,
+                                            Duration::ZERO,
+                                            snap_tx.clone(),
+                                        ));
+                                    }
+                                    SyncStep::Gap { local_id, first_id } => {
+                                        ctx.meta(conn, json!({"type": "gap", "symbol": symbol, "at": "live",
+                                                              "local_id": local_id, "first_id": first_id}));
+                                        tracing::error!(conn, %symbol, local_id, first_id, "missed depth events; reconnecting");
+                                        return Ok(format!("gap in {symbol}"));
+                                    }
+                                    SyncStep::Stale => c.stale += 1,
+                                    SyncStep::Applied => {
+                                        let now = sync.book().is_some_and(|b| b.is_crossed());
+                                        let was =
+                                            crossed.insert(symbol.clone(), now).unwrap_or(false);
+                                        if now != was {
+                                            let b = sync.book().expect("live");
+                                            ctx.meta(conn, json!({"type": if now {"crossed"} else {"uncrossed"},
+                                                "symbol": symbol, "update_id": b.update_id(),
+                                                "bid": b.best_bid().map(|l| l.0.to_string()),
+                                                "ask": b.best_ask().map(|l| l.0.to_string())}));
+                                        }
+                                    }
+                                    _ => {}
                                 }
                             }
                             Ok(StreamMsg::Trade(tr)) => {
@@ -302,6 +405,7 @@ fn log_stats(conn: u32, c: &mut Counters, window: Duration) {
         trades = c.trades,
         other = c.other,
         parse_errors = c.parse_errors,
+        stale = c.stale,
         trade_id_jumps = c.trade_id_jumps,
         recv_minus_e_ms_p50 = format!("{:.0}", q(0.5)),
         recv_minus_e_ms_p95 = format!("{:.0}", q(0.95)),

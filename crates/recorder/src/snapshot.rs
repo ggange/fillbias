@@ -34,7 +34,14 @@ pub struct SnapshotBody {
     pub body: String,
 }
 
-pub async fn fetch(ctx: Ctx, conn: u32, symbol: String, out: UnboundedSender<SnapshotBody>) {
+pub async fn fetch(
+    ctx: Ctx,
+    conn: u32,
+    symbol: String,
+    delay: Duration,
+    out: UnboundedSender<SnapshotBody>,
+) {
+    tokio::time::sleep(delay).await;
     let url = format!(
         "{}/api/v3/depth?symbol={}&limit={}",
         ctx.args.rest_base.trim_end_matches('/'),

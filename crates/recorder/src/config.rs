@@ -43,6 +43,10 @@ pub struct RecordArgs {
     /// Seconds between clock-offset probes.
     #[arg(long, default_value_t = 60)]
     pub clock_probe_secs: u64,
+    /// Debug: after this many seconds on a connection, drop one depth frame (once per
+    /// run) to exercise gap → reconnect → resync. Recorded as an `injected_drop` meta.
+    #[arg(long, hide = true)]
+    pub inject_gap_after_secs: Option<u64>,
 }
 
 impl RecordArgs {

@@ -1,0 +1,22 @@
+[package]
+name = "replay"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Replays a raw capture through the probe strategy under each fill model; writes Parquet."
+
+[dependencies]
+anyhow = "1.0.105"
+arrow = { version = "60.2.0", default-features = false }
+clap = { version = "4.6.10", features = ["derive"] }
+fillbias-core.workspace = true
+parquet = { version = "60.2.0", default-features = false, features = ["arrow", "zstd"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+zstd = "0.14.5"

@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/fillbias-core", "crates/recorder"]
+members = ["crates/fillbias-core", "crates/recorder", "crates/replay"]
 
 [workspace.package]
 edition = "2024"

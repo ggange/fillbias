@@ -170,7 +170,9 @@ def render_markdown(results: dict, sens: dict, reference: str, fees: list[float]
     rows = []
     for set_name, s in results.items():
         cfg = s["config"]
-        desc = f"size {float(cfg['size']):g}, requote {'on' if cfg['requote_on_fill'] else 'off'}"
+        lim = cfg.get("inventory_limit")
+        desc = (f"size {float(cfg['size']):g}, requote {'on' if cfg['requote_on_fill'] else 'off'}, "
+                f"limit {f'{float(lim):g}' if lim else 'none'}")
         rows.append([set_name, desc] + [s["vs_ref"][m]["qty_ratio"].fmt(2) if m in s["vs_ref"] else "1"
                                         for m in plots.MODEL_ORDER])
     lines += [_md_table(["set", "settings"] + plots.MODEL_ORDER, rows), ""]

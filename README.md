@@ -52,6 +52,19 @@ results.
 Quotes are placed and moved only on book updates, never on a trade alone. Otherwise
 one aggressive order sweeping the book would re-fill a stale quote once per trade print.
 
+### Analysis settings (decided 2026-12-15)
+
+| Setting | Value | Why |
+|---|---|---|
+| Reference fill model | queue-aware, cancels allocated proportionally | middle of the plausible range; "ahead" and "behind" bound it |
+| Markout reference price | mid | with a one-tick BTCUSDT spread, microprice differs from mid by less than a tick |
+| Bootstrap block length | 5 min, re-run at 1, 15, 30 min | conclusions must not depend on it; the report shows all four |
+| Maker fee | 0, 7.5, 10 bps | gross; VIP 0 with the BNB discount; VIP 0 standard ([fee schedule](https://www.binance.com/en/fee/schedule), read 2026-12-15) |
+
+Fees scale with filled notional, so they do not cancel between models: a model that
+fills twice the quantity pays twice the fees. At 10 bps they exceed the measured
+markouts by an order of magnitude.
+
 Each capture line is `recv_ns  mono_ns  seq  conn  kind  payload`. The payload is the
 WebSocket frame (`W`) or REST snapshot (`S`) exactly as Binance sent it, or a
 recorder meta event (`M`): connects, disconnects, gaps, resyncs, clock probes.

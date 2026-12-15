@@ -15,8 +15,8 @@ MODELS = ["touch", "queue-ahead", "queue-prop", "queue-behind", "through"]
 MULT = {"touch": 2, "queue-ahead": 1, "queue-prop": 1, "queue-behind": 1, "through": 1}
 
 
-def write_results(root, hours=2):
-    d = root / "headline"
+def write_results(root, hours=2, set_name="headline", latency_us=0):
+    d = root / set_name
     d.mkdir(parents=True)
     rng = np.random.default_rng(0)
     end = T0 + hours * 3600 * US
@@ -32,9 +32,9 @@ def write_results(root, hours=2):
                                  notional=0.1, position_after=pos, spread_bps=0.5,
                                  markout_100ms_bps=-0.5, markout_1s_bps=-1.0, markout_5s_bps=-1.0,
                                  markout_30s_bps=None if k % 10 == 0 else -1.5))
-        name = f"{m}_lat0ms_fee0bps"
+        name = f"{m}_lat{latency_us // 1000}ms_fee0bps"
         pl.DataFrame(rows).write_parquet(d / f"{name}.parquet")
-        runs.append({"name": name, "config": {"model": m, "latency_us": 0, "size": "0.00100000",
+        runs.append({"name": name, "config": {"model": m, "latency_us": latency_us, "size": "0.00100000",
                                               "inventory_limit": "0.01000000", "requote_on_fill": True}})
     grid = np.arange(T0 + US, end + 1, US)
     pl.DataFrame({"t_us": grid, "mid": np.full(len(grid), 100.0)}).write_parquet(d / "mid_1s.parquet")
@@ -64,3 +64,30 @@ def test_report_end_to_end(tmp_path):
     # A 1 bps maker fee on 20 USDT notional per hour costs 0.002 USDT/h, and 1 bps of notional.
     assert pm["pnl_per_h_fee1"]["point"] == pytest.approx(-0.002)
     assert pm["pnl_bps_fee1"]["point"] == pytest.approx(-1.0)
+
+
+def test_latency_sweep_table_and_mixed_set_rejected(tmp_path):
+    write_results(tmp_path / "res")
+    write_results(tmp_path / "res", set_name="latency_50ms", latency_us=50_000)
+    out = tmp_path / "report"
+    main([str(tmp_path / "res"), "--out", str(out), "--reps", "100", "--sensitivity", "5"])
+    md = (out / "results.md").read_text()
+    assert "**Order-latency sweep**" in md
+    assert "| 0 ms (headline) | 2.00 [2.00, 2.00]" in md
+    assert "| 50 ms (latency_50ms) | 2.00 [2.00, 2.00]" in md
+    assert "latency 50 ms" in md  # robustness row says which latency
+
+    # Two latencies in one set: the report must refuse, not keep one of them silently.
+    mixed = tmp_path / "mixed"
+    write_results(mixed)
+    write_results(mixed, set_name="tmp", latency_us=50_000)
+    s = json.loads((mixed / "headline" / "summary.json").read_text())
+    for f in (mixed / "tmp").glob("*_lat50ms_*.parquet"):
+        f.rename(mixed / "headline" / f.name)
+    s["runs"] += json.loads((mixed / "tmp" / "summary.json").read_text())["runs"]
+    (mixed / "headline" / "summary.json").write_text(json.dumps(s))
+    for f in (mixed / "tmp").iterdir():
+        f.unlink()
+    (mixed / "tmp").rmdir()
+    with pytest.raises(SystemExit, match="one run per model"):
+        main([str(mixed), "--out", str(tmp_path / "r2"), "--reps", "50", "--sensitivity", "5"])

@@ -31,7 +31,12 @@ HORIZON_S = {"100ms": 0.1, "1s": 1.0, "5s": 5.0, "30s": 30.0}
 
 
 def _model_index(rs: ResultSet) -> dict[str, int]:
-    return {r.model: i for i, r in enumerate(rs.runs)}
+    idx = {r.model: i for i, r in enumerate(rs.runs)}
+    if len(idx) != len(rs.runs):
+        # Several latencies or fees in one set would silently overwrite each other here.
+        raise SystemExit(f"{rs.path}: one run per model expected, got {[r.name for r in rs.runs]}; "
+                         "run one latency per set (scripts/run_replays.sh does)")
+    return idx
 
 
 def _est_json(e: Estimate) -> dict:
@@ -129,6 +134,31 @@ def _md_table(header: list[str], rows: list[list[str]]) -> str:
     return "\n".join(out)
 
 
+def _same_but_latency(a: dict, b: dict) -> bool:
+    keys = ("size", "inventory_limit", "requote_on_fill")
+    return all(a.get(k) == b.get(k) for k in keys)
+
+
+def _latency_table(results: dict, reference: str) -> list[str]:
+    """Headline settings at each simulated order latency, if the sweep was run."""
+    h = results["headline"]["config"]
+    sweep = sorted(((s["config"]["latency_us"], k) for k, s in results.items()
+                    if _same_but_latency(s["config"], h)), key=lambda x: x[0])
+    if len({lat for lat, _ in sweep}) < 2:
+        return []
+    rows = []
+    for lat, k in sweep:
+        s = results[k]
+        ref = s["per_model"][reference]
+        rows.append([f"{lat / 1000:g} ms ({k})", s["vs_ref"]["touch"]["qty_ratio"].fmt(2),
+                     s["vs_ref"]["through"]["qty_ratio"].fmt(2), s["vs_ref"]["touch"]["markout_1s_diff"].fmt(2),
+                     ref["qty_per_h"].fmt(0), ref["markout_1s"].fmt(2), ref["markout_30s"].fmt(2)])
+    head = ["order latency", "touch / ref filled qty", "through / ref filled qty", "touch − ref markout 1 s (bps)",
+            f"{reference} filled qty / live h", f"{reference} markout 1 s (bps)", f"{reference} markout 30 s (bps)"]
+    return ["**Order-latency sweep** (headline settings; latency added to placements and cancels, "
+            "on top of the real feed delay, which is not simulated)", "", _md_table(head, rows), ""]
+
+
 def render_markdown(results: dict, sens: dict, reference: str, fees: list[float], block_s: int) -> str:
     h = results["headline"]
     cfg = h["config"]
@@ -173,9 +203,12 @@ def render_markdown(results: dict, sens: dict, reference: str, fees: list[float]
         lim = cfg.get("inventory_limit")
         desc = (f"size {float(cfg['size']):g}, requote {'on' if cfg['requote_on_fill'] else 'off'}, "
                 f"limit {f'{float(lim):g}' if lim else 'none'}")
+        if cfg["latency_us"]:
+            desc += f", latency {cfg['latency_us'] / 1000:g} ms"
         rows.append([set_name, desc] + [s["vs_ref"][m]["qty_ratio"].fmt(2) if m in s["vs_ref"] else "1"
                                         for m in plots.MODEL_ORDER])
     lines += [_md_table(["set", "settings"] + plots.MODEL_ORDER, rows), ""]
+    lines += _latency_table(results, reference)
     lines += ["**Block-length sensitivity** (headline set)", ""]
     lens = sorted({L for v in sens.values() for L in v})
     rows = [[k] + [v[L].fmt(2) if L in v else "" for L in lens] for k, v in sens.items()]

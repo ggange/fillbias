@@ -34,11 +34,12 @@ cargo run --release -p recorder -- capcheck ~/fillbias-data
 ```
 
 ```sh
-cargo run --release -p replay -- --data ~/fillbias-data --out results/ --latency-ms 0,10,50 --fee-bps 0
+scripts/run_replays.sh ~/fillbias-data results/ 0,10,50
+cd analysis && uv run fillbias-report ../results --out ../report
 ```
 
-`scripts/run_replays.sh <capture dir> <results dir>` reproduces every replay behind the
-results.
+The script reproduces every replay behind the results, one result set per setting and
+per simulated order latency (the report compares fill models within a set).
 
 ### Probe settings (decided 2026-12-15, on the first 0.8 h of data)
 

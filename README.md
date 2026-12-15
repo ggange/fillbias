@@ -46,7 +46,7 @@ results.
 |---|---|---|---|
 | Quote size | 0.001 BTC | 0.01 BTC | small enough that "our orders take no queue space" is plausible |
 | Requote after a full fill | on | off | "quote both sides continuously"; *off* isolates the queue effect |
-| Inventory limit | 10x size | | a guard that binds less than 0.1% of live time, so it does not distort the comparison |
+| Inventory limit | 10x size | | a guard; time at the limit is reported per model (first hour: ≤0.2% for touch and queue models, ~12% for trade-through) |
 | Fill metric basis | filled quantity | fill-event counts (footnote) | per order, filled quantity nests across models; event counts do not |
 
 Quotes are placed and moved only on book updates, never on a trade alone. Otherwise

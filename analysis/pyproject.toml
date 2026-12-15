@@ -4,6 +4,7 @@ version = "0.1.0"
 description = "Per-run metrics with block-bootstrap confidence intervals for fillbias replay output."
 requires-python = ">=3.12"
 dependencies = [
+    "matplotlib>=3.11.2",
     "numpy>=2",
     "polars>=1",
 ]
@@ -17,3 +18,6 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/fillbias_analysis"]
+
+[project.scripts]
+fillbias-report = "fillbias_analysis.report:main"

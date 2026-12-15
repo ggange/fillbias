@@ -161,10 +161,10 @@ def render_markdown(results: dict, sens: dict, reference: str, fees: list[float]
         v = h["vs_ref"].get(m)
         if v is None:
             continue
-        rows.append([m, v["qty_ratio"].fmt(2), v["markout_1s_diff"].fmt(2), v["markout_30s_diff"].fmt(2),
-                     v[f"pnl_per_h_fee{fees[0]:g}_diff"].fmt(1)])
-    lines += [_md_table(["model", "filled qty ratio", "Δ markout 1 s (bps)", "Δ markout 30 s (bps)",
-                         f"Δ PnL / live h, fee {fees[0]:g} bps (USDT)"], rows), ""]
+        rows.append([m, v["qty_ratio"].fmt(2), v["markout_1s_diff"].fmt(2), v["markout_30s_diff"].fmt(2)]
+                    + [v[f"pnl_per_h_fee{f:g}_diff"].fmt(1) for f in fees])
+    lines += [_md_table(["model", "filled qty ratio", "Δ markout 1 s (bps)", "Δ markout 30 s (bps)"]
+                        + [f"Δ PnL / live h, fee {f:g} bps (USDT)" for f in fees], rows), ""]
     lines += ["**Robustness: filled-quantity ratio against "
               f"`{reference}` in each set**", ""]
     rows = []
@@ -191,7 +191,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--reference", default="queue-prop")
     ap.add_argument("--block-min", type=float, default=5)
     ap.add_argument("--sensitivity", default="1,5,15,30", help="block lengths in minutes")
-    ap.add_argument("--fees-bps", default="0")
+    ap.add_argument("--fees-bps", default="0,7.5,10")
     ap.add_argument("--reps", type=int, default=2000)
     ap.add_argument("--seed", type=int, default=DEFAULT_SEED)
     a = ap.parse_args(argv)

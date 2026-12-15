@@ -70,6 +70,28 @@ pub struct Record {
     pub payload: String,
 }
 
+/// All capture files under the given files/directories, in chronological order.
+/// Names are `<YYYYMMDDTHHZ>_<run id>.fbcap.zst`, so sorting by file name is
+/// chronological (by hour, then by run start within an hour).
+pub fn collect_files(paths: &[std::path::PathBuf]) -> io::Result<Vec<std::path::PathBuf>> {
+    fn walk(p: &Path, out: &mut Vec<std::path::PathBuf>) -> io::Result<()> {
+        if p.is_dir() {
+            for e in std::fs::read_dir(p)? {
+                walk(&e?.path(), out)?;
+            }
+        } else if p.to_string_lossy().ends_with(FILE_EXT) {
+            out.push(p.to_owned());
+        }
+        Ok(())
+    }
+    let mut out = Vec::new();
+    for p in paths {
+        walk(p, &mut out)?;
+    }
+    out.sort_by_key(|p| p.file_name().map(|n| n.to_owned()));
+    Ok(out)
+}
+
 /// Split an `S` payload into `(symbol, verbatim REST body)`.
 pub fn split_snapshot_payload(payload: &str) -> Option<(&str, &str)> {
     payload.split_once(' ')

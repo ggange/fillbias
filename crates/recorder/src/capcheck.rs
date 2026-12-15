@@ -11,32 +11,12 @@
 //!   with its ±RTT/2 uncertainty, from which the exchange-to-receive delay is bounded.
 
 use std::collections::{BTreeMap, HashMap};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use anyhow::{Context, Result};
 use fillbias_core::capture::{CaptureReader, FILE_EXT};
 use fillbias_core::events::{CapEvent, meta_type, parse_record};
 use fillbias_core::sync::{BookSync, SyncStep};
-
-fn collect(paths: &[PathBuf]) -> Result<Vec<PathBuf>> {
-    let mut out = Vec::new();
-    fn walk(p: &Path, out: &mut Vec<PathBuf>) -> Result<()> {
-        if p.is_dir() {
-            for e in std::fs::read_dir(p).with_context(|| p.display().to_string())? {
-                walk(&e?.path(), out)?;
-            }
-        } else if p.to_string_lossy().ends_with(FILE_EXT) {
-            out.push(p.to_owned());
-        }
-        Ok(())
-    }
-    for p in paths {
-        walk(p, &mut out)?;
-    }
-    // Names are `<YYYYMMDDTHHZ>_<run id>`: sorting by file name is chronological.
-    out.sort_by_key(|p| p.file_name().map(|n| n.to_owned()));
-    Ok(out)
-}
 
 fn quantiles(v: &mut [f64]) -> String {
     if v.is_empty() {
@@ -82,7 +62,7 @@ struct Report {
 }
 
 pub fn run(paths: &[PathBuf]) -> Result<()> {
-    let files = collect(paths)?;
+    let files = fillbias_core::capture::collect_files(paths)?;
     anyhow::ensure!(!files.is_empty(), "no *.{FILE_EXT} files found");
     let mut r = Report::default();
     let mut run_id = String::new();

@@ -5,8 +5,13 @@
 //! - Quote `size` on each side at the touch (best bid / best ask), maker-only.
 //! - When the touch moves, cancel and re-join at the new touch. Re-joining means the
 //!   back of the queue there.
-//! - After a full fill: if `requote_on_fill`, re-join immediately (back of the queue);
-//!   otherwise wait until the touch moves. The property test uses `false` so that every
+//! - Quotes are (re)evaluated only when the book updates (a depth event or a resync),
+//!   never on a trade alone. A fill is booked at the trade, but re-joining waits for
+//!   the book to show the post-trade state; otherwise one aggressive order sweeping the
+//!   book (many trade prints, one depth update) would re-fill a stale quote once per
+//!   print, an artifact found when tuning the defaults on 2026-12-15.
+//! - After a full fill: if `requote_on_fill`, re-join at the next book update (back of
+//!   the queue at the then-current touch); otherwise wait until the touch moves. The property test uses `false` so that every
 //!   fill model sees exactly the same order lifecycle.
 //! - Inventory limit per side: no bid while `position + size > limit`, no ask while
 //!   `position - size < -limit`.
@@ -236,7 +241,10 @@ impl Run {
                 self.filled_at[i] = Some(px);
             }
         }
-        self.decide(tick.t_us, book);
+        // No re-quote here: the book does not yet reflect this trade (depth arrives in
+        // the next ≤100 ms batch), so re-joining now would rest at a stale touch and be
+        // re-filled by every later print of the same sweep. Quotes are (re)placed on the
+        // next book update; see `decide`.
     }
 
     pub fn on_level_changes(&mut self, t: i64, changes: &[LevelChange], book: &Book) {

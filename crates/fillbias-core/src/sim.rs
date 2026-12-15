@@ -379,8 +379,10 @@ mod tests {
     }
 
     #[test]
-    fn requote_on_fill_rejoins_at_back_of_queue() {
-        // Touch model with requote: a stream of trades at the bid fills repeatedly.
+    fn requote_waits_for_the_book_to_update() {
+        // Touch model, requote on fill. A sweep of 4 prints at our bid with no depth
+        // update in between fills us once, not 4 times. After the depth update that
+        // reflects the sweep, we re-join (new order, back of the queue) and can fill again.
         let cfg = ProbeConfig {
             size: Qty(3),
             inventory_limit: None,
@@ -391,30 +393,47 @@ mod tests {
         let mut sim = Sim::new(vec![Run::new("t".into(), cfg, ModelKind::Touch.build())]);
         let book = Book::from_snapshot(&crate::binance::Snapshot {
             last_update_id: 1,
-            bids: vec![(Px(100), Qty(10))],
+            bids: vec![(Px(100), Qty(20))],
             asks: vec![(Px(101), Qty(10))],
         });
         sim.on_event(SimEvent::BookReset {
             t: 0,
             book: Box::new(book),
         });
-        for i in 1..=4 {
-            sim.on_event(SimEvent::Trade {
-                tick: crate::fill::TradeTick {
-                    t_us: i,
-                    px: Px(100),
-                    qty: Qty(3),
-                    maker_side: Side::Bid,
-                },
-            });
+        let hit = |t| SimEvent::Trade {
+            tick: crate::fill::TradeTick {
+                t_us: t,
+                px: Px(100),
+                qty: Qty(3),
+                maker_side: Side::Bid,
+            },
+        };
+        for t in 1..=4 {
+            sim.on_event(hit(t));
         }
+        // Depth reflecting the sweep: bid level 20 → 8.
+        sim.on_event(SimEvent::Depth {
+            t: 5,
+            upd: crate::binance::DepthUpdate {
+                symbol: "X".into(),
+                event_time: 5,
+                first_id: 2,
+                last_id: 2,
+                bids: vec![(Px(100), Qty(8))],
+                asks: vec![],
+            },
+        });
+        sim.on_event(hit(6));
         let out = sim.finish();
         let r = &out.runs[0];
-        assert_eq!(r.rows.len(), 4);
         let ids: Vec<u64> = r.rows.iter().map(|x| x.fill.order_id).collect();
-        assert_eq!(ids.len(), 4);
-        assert!(ids.windows(2).all(|w| w[0] < w[1]), "a new order each time");
-        assert_eq!(r.run.acct.position, 12);
+        assert_eq!(
+            ids.len(),
+            2,
+            "one fill per book state, not per print: {ids:?}"
+        );
+        assert!(ids[0] < ids[1], "second fill is a new order");
+        assert_eq!(r.run.acct.position, 6);
     }
 }
 

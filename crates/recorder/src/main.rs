@@ -1,6 +1,7 @@
 //! fillbias recorder: Binance spot diff-depth + trade streams, verbatim, to hourly
 //! zstd files. See `session` for the stream rules and `writer` for durability.
 
+mod capcheck;
 mod clockprobe;
 mod config;
 mod session;
@@ -36,6 +37,7 @@ fn main() -> Result<()> {
                 .build()?
                 .block_on(record(args))
         }
+        Cmd::Capcheck { paths } => capcheck::run(&paths),
     }
 }
 

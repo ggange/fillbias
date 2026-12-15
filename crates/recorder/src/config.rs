@@ -20,6 +20,11 @@ pub struct Cli {
 pub enum Cmd {
     /// Record until Ctrl-C / SIGTERM.
     Record(RecordArgs),
+    /// Integrity report: replays the book sync over raw capture files or directories.
+    Capcheck {
+        #[arg(required = true)]
+        paths: Vec<PathBuf>,
+    },
 }
 
 #[derive(Args, Debug, Clone, Serialize)]

@@ -16,6 +16,13 @@
 //!    the last released time and counted as `late`.
 //! 3. **Trade de-duplication** by trade ID (only IDs above the last one seen pass),
 //!    which also covers any overlap across reconnects.
+//! 4. **Losses and resets are barriers.** They are timed partly by local receive time
+//!    (connect/disconnect) and partly by exchange time (last `E`), which differ by the
+//!    clock offset. So their times are forced to be non-decreasing in arrival order
+//!    (the "floor"), and they keep arrival order at equal times. Depth events applied
+//!    after a reset are clamped to the floor, so none is ever ordered before its own
+//!    reset. Trades timed before the floor are dropped: either the reset's book already
+//!    reflects them, or they happened while we had no trustworthy book.
 //!
 //! Time unit: µs. Replay checks that the capture was recorded with
 //! `timeUnit=MICROSECOND`.
@@ -48,14 +55,15 @@ impl SimEvent {
             SimEvent::Trade { tick } => tick.t_us,
         }
     }
-    /// Tie-break at equal time: trades before the depth update that reflects them;
-    /// resets/losses after both.
+    /// Tie-break at equal time: a loss/reset first (a reset at `t` means "the book is
+    /// valid as of `t`", so anything else stamped `t` belongs after it; barriers keep
+    /// arrival order among themselves via the push sequence), then trades, then the
+    /// depth update that reflects them.
     fn prio(&self) -> u8 {
         match self {
-            SimEvent::Trade { .. } => 0,
-            SimEvent::Depth { .. } => 1,
-            SimEvent::BookReset { .. } => 2,
-            SimEvent::BookLost { .. } => 3,
+            SimEvent::BookReset { .. } | SimEvent::BookLost { .. } => 0,
+            SimEvent::Trade { .. } => 1,
+            SimEvent::Depth { .. } => 2,
         }
     }
 }
@@ -72,6 +80,10 @@ pub struct FeedStats {
     pub gaps: u64,
     /// Events that arrived after the reorder window had already moved past them.
     pub late: u64,
+    /// Applied depth events timed before the latest reset, moved up to it.
+    pub depth_clamped_to_reset: u64,
+    /// Trades timed before the latest loss/reset, dropped.
+    pub trades_before_reset: u64,
     pub max_lateness_us: i64,
 }
 
@@ -106,6 +118,8 @@ pub struct Feed {
     heap: BinaryHeap<Reverse<Heaped>>,
     push_seq: u64,
     released_t: i64,
+    /// Time of the latest loss/reset barrier.
+    floor_t: i64,
     pub stats: FeedStats,
 }
 
@@ -120,6 +134,7 @@ impl Feed {
             heap: BinaryHeap::new(),
             push_seq: 0,
             released_t: i64::MIN,
+            floor_t: i64::MIN,
             stats: FeedStats::default(),
         }
     }
@@ -159,10 +174,17 @@ impl Feed {
         ev
     }
 
+    /// A loss/reset barrier at `t` or the previous barrier, whichever is later.
+    fn barrier(&mut self, t: i64) -> i64 {
+        self.floor_t = self.floor_t.max(t);
+        self.floor_t
+    }
+
     fn lose(&mut self, t: i64) {
         self.sync.reset();
         self.last_depth_e = i64::MIN;
         self.stats.losses += 1;
+        let t = self.barrier(t);
         self.push(SimEvent::BookLost { t });
     }
 
@@ -190,11 +212,16 @@ impl Feed {
                 match self.sync.on_depth(d.clone()) {
                     SyncStep::Applied => {
                         self.stats.depth_applied += 1;
+                        if t < self.floor_t {
+                            self.stats.depth_clamped_to_reset += 1;
+                        }
+                        let t = t.max(self.floor_t);
                         self.push(SimEvent::Depth { t, upd: d });
                     }
                     SyncStep::Gap { .. } => {
                         self.stats.gaps += 1;
                         self.stats.losses += 1;
+                        let t = self.barrier(t);
                         self.push(SimEvent::BookLost { t });
                     }
                     _ => {}
@@ -210,6 +237,7 @@ impl Feed {
                         } else {
                             self.last_depth_e
                         };
+                        let t = self.barrier(t);
                         self.push(SimEvent::BookReset { t, book });
                     }
                     SyncStep::Gap { .. } => {
@@ -221,6 +249,9 @@ impl Feed {
             CapEvent::Trade(tr) if tr.symbol == self.symbol => {
                 if self.last_trade_id.is_some_and(|l| tr.id <= l) {
                     self.stats.duplicate_trades += 1;
+                } else if tr.trade_time < self.floor_t {
+                    self.last_trade_id = Some(tr.id);
+                    self.stats.trades_before_reset += 1;
                 } else {
                     self.last_trade_id = Some(tr.id);
                     self.stats.trades += 1;
@@ -315,6 +346,34 @@ mod tests {
         f.finish(&mut out);
         assert_eq!(f.stats.late, 1);
         assert_eq!(f.stats.max_lateness_us, 50_000);
+        assert!(out.windows(2).all(|w| w[0].t() <= w[1].t()));
+    }
+
+    #[test]
+    fn reset_is_never_ordered_before_the_preceding_loss() {
+        // Connect is stamped by local time 1000 ms; the depth events' exchange times
+        // are a few ms earlier (clock offset). The reset must still follow the loss,
+        // and the first live depth must follow the reset.
+        let mut f = Feed::new("X", 10_000_000);
+        let mut out = Vec::new();
+        f.push_record(&rec(1000, Kind::Meta, r#"{"type":"connect"}"#), &mut out);
+        f.push_record(&rec(1100, Kind::Ws, &depth(996, 9, 10, "100")), &mut out);
+        f.push_record(&rec(1200, Kind::Snapshot, SNAP), &mut out);
+        f.push_record(&rec(1300, Kind::Ws, &depth(998, 11, 11, "100")), &mut out);
+        f.push_record(&rec(1400, Kind::Ws, &trade(997, 7)), &mut out);
+        f.finish(&mut out);
+        let kinds: Vec<_> = out
+            .iter()
+            .map(|e| match e {
+                SimEvent::BookReset { .. } => "reset",
+                SimEvent::BookLost { .. } => "lost",
+                SimEvent::Depth { .. } => "depth",
+                SimEvent::Trade { .. } => "trade",
+            })
+            .collect();
+        assert_eq!(kinds, ["lost", "reset", "depth"]);
+        assert_eq!(f.stats.depth_clamped_to_reset, 1);
+        assert_eq!(f.stats.trades_before_reset, 1);
         assert!(out.windows(2).all(|w| w[0].t() <= w[1].t()));
     }
 

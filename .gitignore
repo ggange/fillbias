@@ -1,0 +1,7 @@
+/target
+/data
+*.fbcap.zst
+__pycache__/
+.venv/
+.pytest_cache/
+*.parquet

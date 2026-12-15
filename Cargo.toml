@@ -1,0 +1,21 @@
+[workspace]
+resolver = "3"
+members = ["crates/fillbias-core", "crates/recorder"]
+
+[workspace.package]
+edition = "2024"
+license = "MIT"
+publish = false
+
+[workspace.dependencies]
+fillbias-core = { path = "crates/fillbias-core" }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+dbg_macro = "warn"
+todo = "warn"
+
+[profile.release]
+debug = 1

@@ -47,7 +47,7 @@ use tokio_tungstenite::tungstenite::Message;
 use crate::config::RecordArgs;
 use crate::snapshot::{self, SnapshotBody};
 use crate::stamp::Stamper;
-use crate::writer::Pending;
+use crate::writer::{Pending, WriterStats};
 
 /// Pings arrive every 20 s; three missed pings means the connection is dead.
 const WATCHDOG: Duration = Duration::from_secs(60);
@@ -69,6 +69,7 @@ pub struct Ctx {
     pub stamper: Arc<Stamper>,
     pub http: reqwest::Client,
     pub shutdown: watch::Receiver<bool>,
+    pub wstats: Arc<WriterStats>,
 }
 
 impl Ctx {
@@ -80,6 +81,7 @@ impl Ctx {
     }
 
     pub fn record_at(&self, recv_ns: i64, mono_ns: u64, conn: u32, kind: Kind, payload: String) {
+        self.wstats.queued.fetch_add(1, Ordering::Relaxed);
         let _ = self.tx.send(Pending {
             recv_ns,
             mono_ns,
@@ -383,13 +385,13 @@ async fn connect_and_stream(ctx: &Ctx, conn: u32) -> Result<String> {
             }
         }
         if stats_at.elapsed() >= STATS_EVERY {
-            log_stats(conn, &mut c, stats_at.elapsed());
+            log_stats(conn, &mut c, stats_at.elapsed(), ctx.wstats.backlog());
             stats_at = Instant::now();
         }
     }
 }
 
-fn log_stats(conn: u32, c: &mut Counters, window: Duration) {
+fn log_stats(conn: u32, c: &mut Counters, window: Duration, writer_backlog: u64) {
     c.delay_us.sort_unstable();
     let q = |p: f64| -> f64 {
         if c.delay_us.is_empty() {
@@ -409,6 +411,7 @@ fn log_stats(conn: u32, c: &mut Counters, window: Duration) {
         trade_id_jumps = c.trade_id_jumps,
         recv_minus_e_ms_p50 = format!("{:.0}", q(0.5)),
         recv_minus_e_ms_p95 = format!("{:.0}", q(0.95)),
+        writer_backlog,
         "stats (recv−E includes clock offset)"
     );
     let jumps = c.trade_id_jumps;

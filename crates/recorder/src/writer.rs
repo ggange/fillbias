@@ -4,7 +4,10 @@
 //! - Runs on a plain OS thread, not on the async runtime, because zstd compression and
 //!   file I/O are blocking work. Producers (async tasks) send over an *unbounded*
 //!   `std::sync::mpsc` channel, so sending never blocks or awaits; at ~30 KB/s the
-//!   queue only grows if the disk stalls, and the stats log would show it.
+//!   queue only grows if the disk stalls. A bounded channel would either stall the
+//!   WebSocket reader (and Binance drops slow readers) or drop data. Instead, senders
+//!   count `queued` and the writer counts `lines`; the session's stats log prints the
+//!   difference as `writer_backlog`.
 //! - Assigns `seq` in the order records are written, so `seq` is strictly increasing
 //!   within a run and a missing number means a lost line.
 //! - Rotates on the UTC hour of each record's `recv_ns`, never backwards (a record
@@ -44,9 +47,20 @@ pub struct Pending {
 
 #[derive(Debug, Default)]
 pub struct WriterStats {
+    /// Records handed to the channel (incremented by senders).
+    pub queued: AtomicU64,
+    /// Records written (incremented by the writer thread).
     pub lines: AtomicU64,
     pub bytes_raw: AtomicU64,
     pub files: AtomicU64,
+}
+
+impl WriterStats {
+    /// Records sent but not yet written: the channel's depth, give or take one in flight.
+    pub fn backlog(&self) -> u64 {
+        let written = self.lines.load(Ordering::Relaxed);
+        self.queued.load(Ordering::Relaxed).saturating_sub(written)
+    }
 }
 
 pub struct WriterConfig {
@@ -207,6 +221,17 @@ mod tests {
     }
 
     const H: i64 = 3_600_000_000_000;
+
+    #[test]
+    fn backlog_is_queued_minus_written() {
+        let s = WriterStats::default();
+        s.queued.store(10, Ordering::Relaxed);
+        s.lines.store(7, Ordering::Relaxed);
+        assert_eq!(s.backlog(), 3);
+        // The writer can momentarily be ahead of a sender's increment: never negative.
+        s.lines.store(11, Ordering::Relaxed);
+        assert_eq!(s.backlog(), 0);
+    }
 
     #[test]
     fn rotates_hourly_and_roundtrips() {

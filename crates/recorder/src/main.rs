@@ -76,6 +76,7 @@ async fn record(args: RecordArgs) -> Result<()> {
         stamper,
         http,
         shutdown: sd_rx,
+        wstats: wstats.clone(),
     };
     ctx.meta(0, json!({"type": "run_start", "run_id": run_id}));
     tracing::info!(%run_id, root = %root.display(), git = env!("FILLBIAS_GIT_SHA"), "recorder starting");

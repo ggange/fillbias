@@ -17,6 +17,34 @@ model (with an explicit band for how cancels are allocated), and a pessimistic
 _To come: table of fills/hour, spread captured, markouts (100 ms, 1 s, 5 s, 30 s),
 adverse selection and net PnL per fill model, with block-bootstrap 95% CIs._
 
+### Order-latency sweep (preliminary: first 1.47 live hours, 15 Dec)
+
+The probe's placements and cancels are delayed by a fixed order latency, and the
+headline replay is repeated at each value. Ratios are against the queue-aware model
+with proportional cancel allocation (`queue-prop`). Brackets are 95% block-bootstrap
+intervals (5 min blocks), paired within each latency.
+
+| order latency | touch / queue-prop filled qty | through / queue-prop filled qty | touch − queue-prop markout 1 s (bps) | queue-prop filled qty / live h (quote sizes) |
+|---|--:|--:|--:|--:|
+| 0 ms | 1.99 [1.81, 2.17] | 0.86 [0.84, 0.87] | 0.63 [0.55, 0.69] | 3371 [2696, 4329] |
+| 10 ms | 1.97 [1.79, 2.17] | 0.86 [0.84, 0.88] | 0.63 [0.56, 0.68] | 3311 [2642, 4290] |
+| 50 ms | 1.98 [1.79, 2.20] | 0.86 [0.84, 0.88] | 0.66 [0.59, 0.72] | 2993 [2370, 3900] |
+| 100 ms | 2.00 [1.80, 2.21] | 0.85 [0.83, 0.88] | 0.63 [0.57, 0.67] | 2611 [2114, 3278] |
+| 150 ms | 2.04 [1.86, 2.24] | 0.86 [0.83, 0.88] | 0.64 [0.59, 0.69] | 2324 [1913, 2845] |
+| 250 ms | 1.98 [1.79, 2.18] | 0.87 [0.85, 0.89] | 0.64 [0.59, 0.68] | 2062 [1732, 2452] |
+
+- The **bias does not depend on latency** in this range. Touch fills about twice what
+  the queue-aware model fills, with about 0.6 bps better 1 s markouts, at every value.
+- **Latency lowers fills for every model**, by roughly the same factor. At 250 ms the
+  queue-aware model fills about 40% less than at 0 ms, so the ratios hold.
+- Each latency is a separate result set, so the comparison *across* latencies is not
+  paired, and its intervals overlap. Read the bottom-right column as a trend, not a
+  measured effect size.
+- The latency applies to order entry only. The probe still sees the book at the
+  exchange's event time; see Limits.
+
+These numbers will be replaced by the full-capture run.
+
 ## Layout
 
 | Path | What |
@@ -104,6 +132,10 @@ This is a measurement exercise, not a trading system. Specifically:
   The local clock is NTP-synced. A clock probe against Binance's server time gives the
   offset only to within ±RTT/2 (about ±120–160 ms), so the exchange-to-receive delay is
   reported as a band. _Measured values: to come from the full capture._
+- **Feed delay is not simulated.** Replay runs on the exchange's event time, so the probe
+  reacts to a book update the moment Binance stamps it. Our measured receive delay
+  (about 125 ms median for depth, larger for trades, plus the clock band above) is not
+  added. The order-latency sweep covers order entry only.
 - **One venue, one symbol, roughly one day** of data. Conclusions may not transfer to
   other regimes, venues or instruments.
 - **The strategy is a probe, not an edge.** It exists to expose fill-model bias. Its PnL

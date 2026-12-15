@@ -37,6 +37,21 @@ cargo run --release -p recorder -- capcheck ~/fillbias-data
 cargo run --release -p replay -- --data ~/fillbias-data --out results/ --latency-ms 0,10,50 --fee-bps 0
 ```
 
+`scripts/run_replays.sh <capture dir> <results dir>` reproduces every replay behind the
+results.
+
+### Probe settings (decided 2026-12-15, on the first 0.8 h of data)
+
+| Setting | Headline | Also reported | Why |
+|---|---|---|---|
+| Quote size | 0.001 BTC | 0.01 BTC | small enough that "our orders take no queue space" is plausible |
+| Requote after a full fill | on | off | "quote both sides continuously"; *off* isolates the queue effect |
+| Inventory limit | 10x size | | a guard that binds less than 0.1% of live time, so it does not distort the comparison |
+| Fill metric basis | filled quantity | fill-event counts (footnote) | per order, filled quantity nests across models; event counts do not |
+
+Quotes are placed and moved only on book updates, never on a trade alone. Otherwise
+one aggressive order sweeping the book would re-fill a stale quote once per trade print.
+
 Each capture line is `recv_ns  mono_ns  seq  conn  kind  payload`. The payload is the
 WebSocket frame (`W`) or REST snapshot (`S`) exactly as Binance sent it, or a
 recorder meta event (`M`): connects, disconnects, gaps, resyncs, clock probes.

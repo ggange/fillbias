@@ -77,8 +77,13 @@ def _dot_ci(ax, y, est, color):
 def ratio_panels(panels: dict[str, dict[str, object]], reference: str, title: str, path: Path) -> None:
     """One panel per results set: each model's filled quantity / reference, with 95% CI."""
     n = len(panels)
-    fig, axes = plt.subplots(1, n, figsize=(3.3 * n + 1.2, 2.9), sharey=True, sharex=True)
-    axes = np.atleast_1d(axes)
+    ncol = min(n, 3)
+    nrow = -(-n // ncol)
+    fig, axes = plt.subplots(nrow, ncol, figsize=(3.3 * ncol + 1.2, 2.6 * nrow + 0.4),
+                             sharey=True, sharex=True, squeeze=False)
+    axes = axes.ravel()
+    for ax in axes[n:]:
+        ax.set_visible(False)
     for ax, (set_name, ests) in zip(axes, panels.items()):
         models = [m for m in MODEL_ORDER if m in ests]
         for k, m in enumerate(models):
@@ -94,7 +99,8 @@ def ratio_panels(panels: dict[str, dict[str, object]], reference: str, title: st
         ax.set_title(set_name, fontsize=10, color=TEXT2, fontweight="normal")
         ax.grid(axis="y", visible=False)
         ax.margins(x=0.18)
-    axes[0].set_xlabel(f"filled quantity / {reference}  (95% CI)")
+    for ax in axes[(nrow - 1) * ncol:n]:
+        ax.set_xlabel(f"filled quantity / {reference}  (95% CI)")
     fig.suptitle(title, x=0.01, ha="left", fontsize=11, fontweight="bold", color=TEXT)
     fig.tight_layout()
     fig.savefig(path)

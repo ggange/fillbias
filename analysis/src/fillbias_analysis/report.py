@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 from pathlib import Path
 
 import numpy as np
@@ -153,6 +154,14 @@ def vs_headline(results: dict, set_name: str, model: str, reps: int, seed: int) 
             "markout_1s_diff": paired(both, mk["markout_1s"], 0, 1, "diff", c)}
 
 
+def set_order(name: str) -> tuple[int, int, str]:
+    """headline first, then the robustness sets by name, then latency sets by latency."""
+    if name == "headline":
+        return (0, 0, name)
+    m = re.fullmatch(r"latency_(\d+)ms", name)
+    return (2, int(m.group(1)), name) if m else (1, 0, name)
+
+
 def decomposition(rs: ResultSet) -> dict[str, dict[str, float]]:
     """R5.7, from replay's exact integer split: gross PnL over the whole run, marked to the
     last mid, = spread captured at the fills + what the mid did afterwards. Whole run means
@@ -280,7 +289,7 @@ def main(argv: list[str] | None = None) -> None:
     if not sets:
         raise SystemExit(f"no result sets under {a.results}")
     loaded = {p.name: load_set(p) for p in sets}
-    order = ["headline"] + [k for k in loaded if k != "headline"]
+    order = sorted(loaded, key=set_order)
     if "headline" not in loaded:
         raise SystemExit("need a 'headline' set")
     results = {k: analyse_set(loaded[k], block_s, a.reference, fees, a.reps, a.seed) for k in order}

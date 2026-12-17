@@ -192,6 +192,12 @@ impl MidSeries {
         if i == 0 { None } else { self.pts[i - 1].1 }
     }
 
+    /// Last mid (×2) seen while the book was live. A capture that ends with a clean
+    /// shutdown ends unsynced, so `at(end)` is `None`; this is the price to mark to then.
+    pub fn last_live(&self) -> Option<i64> {
+        self.pts.iter().rev().find_map(|p| p.1)
+    }
+
     /// Mid (×2) at `t + h`, only if data extends that far and the book stayed live
     /// throughout `(t, t + h]`.
     pub fn markout_mid(&self, t: i64, h: i64) -> Option<i64> {
@@ -345,6 +351,15 @@ mod tests {
         assert_eq!(s.markout_mid(0, 25), None, "book lost in between");
         assert_eq!(s.markout_mid(30, 50), Some(210));
         assert_eq!(s.markout_mid(30, 80), None, "beyond end of data");
+        assert_eq!(s.last_live(), Some(210));
+    }
+
+    #[test]
+    fn last_live_skips_a_final_unsynced_point() {
+        let s = MidSeries::new(vec![(0, Some(200)), (10, Some(202)), (20, None)], 30);
+        assert_eq!(s.at(30), None, "capture ends unsynced (clean shutdown)");
+        assert_eq!(s.last_live(), Some(202));
+        assert_eq!(MidSeries::new(vec![], 0).last_live(), None);
     }
 
     #[test]

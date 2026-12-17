@@ -236,7 +236,7 @@ fn fills_batch(o: &fillbias_core::sim::RunOutput) -> Result<RecordBatch> {
 fn write_outputs(a: &Args, r: &Replayed) -> Result<serde_json::Value> {
     std::fs::create_dir_all(&a.out)?;
     let mut runs_json = Vec::new();
-    let last_mid = r.out.mids.at(i64::MAX);
+    let last_mid = r.out.mids.last_live();
     for o in &r.out.runs {
         let run = &o.run;
         let cfg = &run.cfg;
@@ -255,7 +255,7 @@ fn write_outputs(a: &Args, r: &Replayed) -> Result<serde_json::Value> {
         )?;
         std::fs::write(a.out.join(format!("{}.parquet", run.name)), bytes)?;
         let acct = &run.acct;
-        // Mark to the last mid seen (if the book was live at the end).
+        // Mark to the last mid seen while the book was live (a clean shutdown ends unsynced).
         let mtm =
             last_mid.map(|m| f64_e16(acct.cash_e16) + f64_e8(acct.position) * f64_e8(m) / 2.0);
         // Gross PnL to the last mid = spread captured + mid move afterwards (R5.7).

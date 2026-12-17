@@ -6,3 +6,6 @@ __pycache__/
 .pytest_cache/
 *.parquet
 /results
+/results_prelim*
+/report_prelim
+.DS_Store

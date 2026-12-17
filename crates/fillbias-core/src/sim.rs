@@ -419,8 +419,11 @@ mod tests {
                 sim.on_event(ev);
             }
             let out = sim.finish();
-            let m_t = out.mids.at(i64::MAX);
-            prop_assert!(m_t.is_some(), "no losses, so the book is live at the end");
+            // The identity holds for any mark price. Mark to the last two-sided mid, as
+            // replay does: a synthetic book can end with one side empty, so `at(end)` may
+            // be None even without losses.
+            let m_t = out.mids.last_live();
+            prop_assert!(m_t.is_some(), "the book had a two-sided mid at some point");
             let m_t = m_t.unwrap();
             prop_assert!(out.runs.iter().any(|r| !r.run.fills.is_empty()));
             for r in &out.runs {
